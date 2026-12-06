@@ -1,0 +1,117 @@
+const DEFAULT_TIMEOUT_MS = 5000;
+const HEALTH_TIMEOUT_MS = 3000;
+const UNREACHABLE_STATUSES = new Set([502, 503, 504]);
+
+export class ApiError extends Error {
+  constructor(message, { status = null, detail = null, isNetworkError = false } = {}) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.detail = detail;
+    this.isNetworkError = isNetworkError;
+  }
+}
+
+async function request(endpoint, { method = 'GET', body = null, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  const controller = new AbortController();
+  const timerId = window.setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const response = await fetch(`/api${endpoint}`, {
+      method,
+      headers: body !== null ? { 'Content-Type': 'application/json' } : undefined,
+      body: body !== null ? JSON.stringify(body) : undefined,
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+
+    const contentType = response.headers.get('content-type') || '';
+    const isJson = contentType.includes('application/json');
+    let payload = null;
+
+    if (isJson) {
+      try {
+        payload = await response.json();
+      } catch {
+        payload = null;
+      }
+    }
+
+    if (!response.ok) {
+      const detail = typeof payload?.detail === 'string' ? payload.detail : null;
+      // Treat proxy gateway errors or non-JSON 500s as unreachable backend (e.g. FastAPI down behind Vite proxy)
+      const isProxyOffline =
+        UNREACHABLE_STATUSES.has(response.status) ||
+        (response.status === 500 && detail === null);
+
+      throw new ApiError(detail || `Request failed (${response.status})`, {
+        status: response.status,
+        detail,
+        isNetworkError: isProxyOffline,
+      });
+    }
+
+    if (payload === null) {
+      throw new ApiError('Unexpected non-JSON API response', {
+        status: response.status,
+        isNetworkError: true,
+      });
+    }
+
+    return payload;
+  } catch (error) {
+    if (error instanceof ApiError) {
+      throw error;
+    }
+    const message = error?.name === 'AbortError' ? 'Request timed out' : 'Host unreachable';
+    throw new ApiError(message, { isNetworkError: true });
+  } finally {
+    window.clearTimeout(timerId);
+  }
+}
+
+export function postAction(endpoint, body = null) {
+  return request(endpoint, { method: 'POST', body });
+}
+
+export function checkHealth() {
+  return request('/health', { timeoutMs: HEALTH_TIMEOUT_MS });
+}
+
+export async function fetchApps() {
+  const data = await request('/apps');
+  return Array.isArray(data.apps) ? data.apps : [];
+}
+
+export function launchApp(appId) {
+  return postAction(`/apps/${encodeURIComponent(appId)}`);
+}
+
+export function mediaPlayPause() {
+  return postAction('/media/play-pause');
+}
+
+export function mediaNext() {
+  return postAction('/media/next');
+}
+
+export function mediaPrev() {
+  return postAction('/media/prev');
+}
+
+export function adjustVolume(delta) {
+  return postAction('/media/volume', { delta });
+}
+
+export function toggleMute() {
+  return postAction('/media/mute');
+}
+
+export function suspendSystem() {
+  return postAction('/system/suspend');
+}
+
+export function poweroffSystem() {
+  return postAction('/system/poweroff');
+}
+

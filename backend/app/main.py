@@ -3,6 +3,8 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.routing import Match, Mount
+from starlette.types import Scope
 
 from app.routers import apps, media, system
 from app.schemas import HealthResponse
@@ -13,6 +15,16 @@ from app.services.linux_ctrl import (
 )
 
 DEFAULT_FRONTEND_DIST_DIR = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+
+
+class _FrontendMount(Mount):
+    """Static SPA mount that never shadows /api routes (preserving 405 and JSON 404)."""
+
+    def matches(self, scope: Scope) -> tuple[Match, Scope]:
+        path = scope.get("path", "")
+        if path == "/api" or path.startswith("/api/"):
+            return Match.NONE, {}
+        return super().matches(scope)
 
 
 def create_app(frontend_dist_dir: Path | None = None) -> FastAPI:
@@ -39,10 +51,12 @@ def create_app(frontend_dist_dir: Path | None = None) -> FastAPI:
     application.include_router(media.router)
     application.include_router(system.router)
 
-    # Mount static frontend after API routers so /api/* endpoints are never shadowed
+    # Mount static frontend after API routers while skipping /api/* so 405/JSON 404 stay intact
     dist_dir = frontend_dist_dir if frontend_dist_dir is not None else DEFAULT_FRONTEND_DIST_DIR
     if dist_dir.is_dir():
-        application.mount("/", StaticFiles(directory=dist_dir, html=True), name="frontend")
+        application.router.routes.append(
+            _FrontendMount("/", app=StaticFiles(directory=dist_dir, html=True), name="frontend")
+        )
 
     return application
 

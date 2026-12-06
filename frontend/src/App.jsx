@@ -1,0 +1,382 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { RefreshCw, Tv } from 'lucide-react';
+import {
+  ApiError,
+  adjustVolume,
+  checkHealth,
+  fetchApps,
+  launchApp,
+  mediaNext,
+  mediaPlayPause,
+  mediaPrev,
+  poweroffSystem,
+  suspendSystem,
+  toggleMute,
+} from './api/client.js';
+import { AppGrid } from './components/AppGrid.jsx';
+import { MediaControls } from './components/MediaControls.jsx';
+import { PowerBar } from './components/PowerBar.jsx';
+
+const HEALTH_POLL_INTERVAL_MS = 30000;
+const FEEDBACK_DURATION_MS = 2200;
+const HAPTIC_DURATION_MS = 25;
+
+const STATUS_META = {
+  online: {
+    label: 'En línea',
+    dotClass: 'bg-emerald-400',
+    pillClass: 'border-emerald-500/30 bg-emerald-950/40 text-emerald-200',
+  },
+  offline: {
+    label: 'Sin conexión',
+    dotClass: 'bg-rose-400',
+    pillClass: 'border-rose-500/35 bg-rose-950/45 text-rose-200',
+  },
+  checking: {
+    label: 'Conectando…',
+    dotClass: 'bg-amber-400 animate-pulse',
+    pillClass: 'border-slate-700 bg-slate-900 text-slate-300',
+  },
+};
+
+function triggerHaptic() {
+  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+    navigator.vibrate(HAPTIC_DURATION_MS);
+  }
+}
+
+function formatErrorMessage(error, fallbackMessage) {
+  if (error instanceof ApiError) {
+    if (error.isNetworkError) {
+      return 'Sin conexión con la notebook';
+    }
+    if (error.status === 404) {
+      return 'Plataforma no encontrada en apps.json';
+    }
+    if (error.detail === 'System command unavailable') {
+      return 'Falta instalar un comando en la notebook';
+    }
+    if (error.detail === 'Server configuration error') {
+      return 'Error en la configuración de apps.json';
+    }
+  }
+  return fallbackMessage;
+}
+
+export default function App() {
+  const [connectionStatus, setConnectionStatus] = useState('checking');
+  const [apps, setApps] = useState([]);
+  const [isLoadingApps, setIsLoadingApps] = useState(true);
+  const [appsLoadError, setAppsLoadError] = useState(null);
+  const [activeAppId, setActiveAppId] = useState(null);
+  const [launchingAppId, setLaunchingAppId] = useState(null);
+  const [pendingPowerAction, setPendingPowerAction] = useState(null);
+  const [feedback, setFeedback] = useState(null);
+
+  const feedbackTimerRef = useRef(null);
+  const appsCountRef = useRef(0);
+
+  useEffect(() => {
+    appsCountRef.current = apps.length;
+  }, [apps.length]);
+
+  const showFeedback = useCallback((message, tone = 'info') => {
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+    }
+    setFeedback({ message, tone });
+    feedbackTimerRef.current = window.setTimeout(() => {
+      setFeedback(null);
+      feedbackTimerRef.current = null;
+    }, FEEDBACK_DURATION_MS);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  const loadApps = useCallback(async () => {
+    setIsLoadingApps(true);
+    setAppsLoadError(null);
+    try {
+      const configuredApps = await fetchApps();
+      setApps(configuredApps);
+      setConnectionStatus('online');
+    } catch (error) {
+      if (error instanceof ApiError && error.isNetworkError) {
+        setConnectionStatus('offline');
+        setAppsLoadError('Notebook desconectada o servidor detenido.');
+      } else {
+        setConnectionStatus('online');
+        setAppsLoadError(formatErrorMessage(error, 'No se pudo leer apps.json.'));
+      }
+    } finally {
+      setIsLoadingApps(false);
+    }
+  }, []);
+
+  const refreshHealth = useCallback(
+    async ({ showChecking = false, forceReloadApps = false } = {}) => {
+      if (showChecking) {
+        setConnectionStatus('checking');
+      }
+      try {
+        await checkHealth();
+        setConnectionStatus('online');
+        if (forceReloadApps || appsCountRef.current === 0) {
+          await loadApps();
+        }
+      } catch {
+        setConnectionStatus('offline');
+        if (appsCountRef.current === 0) {
+          setIsLoadingApps(false);
+        }
+      }
+    },
+    [loadApps],
+  );
+
+  // Conservative battery-friendly polling: only poll while the PWA is visible
+  useEffect(() => {
+    let intervalId = null;
+
+    function startPolling() {
+      if (intervalId === null) {
+        intervalId = window.setInterval(() => {
+          if (document.visibilityState === 'visible') {
+            refreshHealth();
+          }
+        }, HEALTH_POLL_INTERVAL_MS);
+      }
+    }
+
+    function stopPolling() {
+      if (intervalId !== null) {
+        window.clearInterval(intervalId);
+        intervalId = null;
+      }
+    }
+
+    function handleVisibilityChange() {
+      if (document.visibilityState === 'visible') {
+        refreshHealth();
+        startPolling();
+      } else {
+        stopPolling();
+      }
+    }
+
+    function handleOnline() {
+      refreshHealth({ showChecking: true });
+    }
+
+    function handleOffline() {
+      setConnectionStatus('offline');
+      showFeedback('Red Wi-Fi desconectada', 'error');
+    }
+
+    loadApps();
+    if (document.visibilityState === 'visible') {
+      startPolling();
+    }
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+
+    return () => {
+      stopPolling();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [loadApps, refreshHealth, showFeedback]);
+
+  const runCommand = useCallback(
+    async (actionFn, { successMessage, errorMessage, onSuccess } = {}) => {
+      try {
+        await actionFn();
+        setConnectionStatus('online');
+        triggerHaptic();
+        onSuccess?.();
+        if (successMessage) {
+          showFeedback(successMessage, 'success');
+        }
+        return true;
+      } catch (error) {
+        if (error instanceof ApiError && error.isNetworkError) {
+          setConnectionStatus('offline');
+        }
+        showFeedback(formatErrorMessage(error, errorMessage || 'No se pudo ejecutar el comando'), 'error');
+        return false;
+      }
+    },
+    [showFeedback],
+  );
+
+  const handleLaunchApp = useCallback(
+    async (entry) => {
+      if (launchingAppId !== null) return;
+      setLaunchingAppId(entry.id);
+      try {
+        await runCommand(() => launchApp(entry.id), {
+          successMessage: `Abriendo ${entry.name}`,
+          errorMessage: `No se pudo abrir ${entry.name}`,
+          onSuccess: () => setActiveAppId(entry.id),
+        });
+      } finally {
+        setLaunchingAppId(null);
+      }
+    },
+    [launchingAppId, runCommand],
+  );
+
+  const handleSuspend = useCallback(async () => {
+    setPendingPowerAction('suspend');
+    try {
+      const ok = await runCommand(suspendSystem, {
+        successMessage: 'Suspendiendo equipo…',
+        errorMessage: 'No se pudo suspender el equipo',
+      });
+      if (ok) {
+        setActiveAppId(null);
+        setConnectionStatus('offline');
+      }
+    } finally {
+      setPendingPowerAction(null);
+    }
+  }, [runCommand]);
+
+  const handlePoweroff = useCallback(async () => {
+    setPendingPowerAction('poweroff');
+    try {
+      const ok = await runCommand(poweroffSystem, {
+        successMessage: 'Apagando equipo…',
+        errorMessage: 'No se pudo apagar el equipo',
+      });
+      if (ok) {
+        setActiveAppId(null);
+        setConnectionStatus('offline');
+      }
+    } finally {
+      setPendingPowerAction(null);
+    }
+  }, [runCommand]);
+
+  const isOffline = connectionStatus === 'offline';
+  const isChecking = connectionStatus === 'checking';
+  const statusMeta = STATUS_META[connectionStatus];
+  const controlsDisabled = isOffline || pendingPowerAction !== null;
+
+  return (
+    <div className="min-h-dvh bg-slate-950 text-slate-100">
+      <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col px-4 py-4">
+        <header className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-sky-400">
+              <Tv className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div>
+              <h1 className="text-base font-semibold leading-tight tracking-tight text-slate-100">
+                TV Remote
+              </h1>
+              <p className="text-[11px] text-slate-400">Control LAN</p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => refreshHealth({ showChecking: true, forceReloadApps: true })}
+            aria-label={`Estado: ${statusMeta.label}. Tocar para actualizar conexión`}
+            className={`inline-flex min-h-10 touch-manipulation items-center gap-2 rounded-full border px-3 text-xs font-medium transition select-none active:scale-95 ${statusMeta.pillClass}`}
+          >
+            <span className={`h-2 w-2 rounded-full ${statusMeta.dotClass}`} aria-hidden="true" />
+            <span>{statusMeta.label}</span>
+            <RefreshCw
+              className={`h-3.5 w-3.5 opacity-75 ${isChecking ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
+          </button>
+        </header>
+
+        {/* Fixed-height status slot avoids vertical layout shift under the thumb */}
+        <div
+          role="status"
+          aria-live="polite"
+          className="my-2.5 flex min-h-8 items-center justify-center"
+        >
+          {feedback && (
+            <p
+              className={`max-w-full truncate rounded-full border px-3.5 py-1 text-xs font-medium ${
+                feedback.tone === 'error'
+                  ? 'border-rose-500/40 bg-rose-950/60 text-rose-200'
+                  : 'border-sky-500/35 bg-slate-900 text-sky-200'
+              }`}
+            >
+              {feedback.message}
+            </p>
+          )}
+        </div>
+
+        <main className="flex flex-1 flex-col justify-between gap-5 pb-2">
+          <AppGrid
+            apps={apps}
+            isLoading={isLoadingApps}
+            isOffline={isOffline}
+            activeAppId={activeAppId}
+            launchingAppId={launchingAppId}
+            loadError={appsLoadError}
+            onLaunch={handleLaunchApp}
+            onRetry={() => refreshHealth({ showChecking: true, forceReloadApps: true })}
+          />
+
+          <MediaControls
+            disabled={controlsDisabled}
+            onPlayPause={() =>
+              runCommand(mediaPlayPause, {
+                successMessage: 'Play / Pausa',
+                errorMessage: 'Sin reproducción activa',
+              })
+            }
+            onPrev={() =>
+              runCommand(mediaPrev, {
+                successMessage: 'Anterior',
+                errorMessage: 'Sin reproducción activa',
+              })
+            }
+            onNext={() =>
+              runCommand(mediaNext, {
+                successMessage: 'Siguiente',
+                errorMessage: 'Sin reproducción activa',
+              })
+            }
+            onVolume={(delta) =>
+              runCommand(() => adjustVolume(delta), {
+                successMessage: `Volumen ${delta}`,
+                errorMessage: 'No se pudo ajustar el volumen',
+              })
+            }
+            onMute={() =>
+              runCommand(toggleMute, {
+                successMessage: 'Audio silenciado / activado',
+                errorMessage: 'No se pudo cambiar el silencio',
+              })
+            }
+          />
+
+          <PowerBar
+            disabled={isOffline}
+            pendingAction={pendingPowerAction}
+            onSuspend={handleSuspend}
+            onPoweroff={handlePoweroff}
+          />
+        </main>
+      </div>
+    </div>
+  );
+}
+

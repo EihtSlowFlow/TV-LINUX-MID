@@ -38,4 +38,9 @@ def test_frontend_dist_mounted_without_shadowing_api(tmp_path: Path) -> None:
 
     unknown_api = test_client.get("/api/unknown")
     assert unknown_api.status_code == 404
+    assert unknown_api.json() == {"detail": "Not Found"}
+
+    # Ensure POST-only /api routes still return 405 instead of falling through to StaticFiles
+    assert test_client.get("/api/system/suspend").status_code == 405
+    assert test_client.get("/api/system/poweroff").status_code == 405
 
