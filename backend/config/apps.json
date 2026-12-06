@@ -1,0 +1,31 @@
+{
+  "browser_bin": "google-chrome",
+  "profile_dir": "~/.tv-profile",
+  "apps": [
+    {
+      "id": "netflix",
+      "name": "Netflix",
+      "url": "https://www.netflix.com",
+      "color": "#E50914"
+    },
+    {
+      "id": "youtube",
+      "name": "YouTube",
+      "url": "https://www.youtube.com",
+      "color": "#FF0000"
+    },
+    {
+      "id": "crunchyroll",
+      "name": "Crunchyroll",
+      "url": "https://www.crunchyroll.com",
+      "color": "#F47521"
+    },
+    {
+      "id": "spotify",
+      "name": "Spotify",
+      "url": "https://open.spotify.com",
+      "color": "#1DB954"
+    }
+  ]
+}
+

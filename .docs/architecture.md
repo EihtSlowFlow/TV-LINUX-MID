@@ -1,0 +1,43 @@
+# Project Architecture and Constraints
+
+## Target stack
+- **Backend:** Python 3.11+, FastAPI, Uvicorn, Pydantic.
+- **Frontend:** React, Vite, Tailwind CSS, `lucide-react`, `vite-plugin-pwa`.
+- **Target OS:** Desktop Linux (e.g., Linux Mint XFCE, Lubuntu, Kubuntu) running on a notebook connected to a TV via HDMI.
+- **OS integration:** `google-chrome` / `chromium` / `brave-browser`, `playerctl`, `pactl` (PipeWire/PulseAudio), `systemctl`, `avahi-daemon`.
+- **Persistence:** Flat JSON configuration (`backend/config/apps.json`). No relational database.
+
+## Monorepo structure
+- `backend/app/main.py`: FastAPI entrypoint, router registration, and production static file mounting (`frontend/dist/`).
+- `backend/app/routers/`: HTTP route handlers (`apps.py`, `media.py`, `system.py`).
+- `backend/app/services/linux_ctrl.py`: Isolated OS command wrappers (`subprocess`).
+- `backend/config/apps.json`: User-editable list of streaming platforms and browser settings.
+- `backend/tests/`: Automated `pytest` suite with mocked `subprocess` calls.
+- `frontend/src/api/client.js`: Centralized `fetch` client targeting `/api/*`.
+- `frontend/src/components/`: Mobile-first remote UI (`AppGrid.jsx`, `MediaControls.jsx`, `PowerBar.jsx`).
+- `deploy/`: `tv-remote.service` (`systemd --user`) and `install.sh`.
+
+## Runtime modes
+- **Development:** Vite dev server runs on `:5173` and proxies `/api/*` to FastAPI on `:8000`.
+- **Production:** `npm run build` outputs `frontend/dist/`. FastAPI serves both `/api/*` and `/` on `:8000` (single origin, no CORS issues).
+
+## API contract (MVP)
+| Method & Route | Purpose | Underlying OS Action |
+|---|---|---|
+| `GET /api/health` | Liveness check | Returns `{"status": "ok"}` |
+| `GET /api/apps` | List configured platforms | Reads `backend/config/apps.json` |
+| `POST /api/apps/{app_id}` | Switch active platform in fullscreen | `pkill -f <profile_dir>` + `Popen([browser, --user-data-dir, --app, --start-fullscreen])` |
+| `POST /api/media/play-pause` | Toggle playback | `playerctl play-pause` |
+| `POST /api/media/next` | Next track/episode | `playerctl next` |
+| `POST /api/media/prev` | Previous track/episode | `playerctl previous` |
+| `POST /api/media/volume` | Adjust volume (`{"delta": "+5%"}`) | `pactl set-sink-volume @DEFAULT_SINK@ <delta>` |
+| `POST /api/media/mute` | Toggle mute | `pactl set-sink-mute @DEFAULT_SINK@ toggle` |
+| `POST /api/system/suspend` | Suspend notebook | `systemctl suspend` |
+| `POST /api/system/poweroff` | Power off notebook | `systemctl poweroff` |
+
+## Source of truth
+1. `backend/requirements.txt`, `frontend/package.json`, and `backend/config/apps.json`.
+2. Active source code in `backend/` and `frontend/`.
+3. This document, followed by the applicable skills in `.agents/skills/`.
+
+If these sources disagree, report the discrepancy before editing.
