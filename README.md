@@ -1,2 +1,235 @@
-# NoSeMeOcurri-NombreA-n-007
-Un Smart TV tiene 1GB de espacio de almacenamiento total.
+# Linux TV Remote
+
+> *Un Smart TV tiene 1 GB de espacio de almacenamiento total.*
+
+Aplicación cliente-servidor en red local (**LAN**) para convertir una notebook con Linux conectada por HDMI a un Smart TV en un centro multimedia controlado desde cualquier celular en el mismo Wi-Fi.
+
+Probada en escritorio Linux real (**Kubuntu Wayland**) y pensada para distribuciones livianas (**Linux Mint XFCE**, **Lubuntu**, **Kubuntu**).
+
+---
+
+## Funcionalidades
+
+- **Acceso directo a plataformas** (`Netflix`, `YouTube`, `Crunchyroll`, `Spotify`, editable en `backend/config/apps.json`): abre la web en modo `--app --start-fullscreen` usando un perfil dedicado (`~/.tv-profile`) para conservar sesiones iniciadas y soporte **Widevine DRM** sin tocar tu navegador personal.
+- **Sin reinicios accidentales:** detecta si la plataforma ya está activa (`pgrep -f`), intenta traerla al frente (`xdotool`/`kdotool`) y ofrece un botón explícito **Reiniciar** (`?force=true`). El estado activo se sincroniza entre recargas y distintos celulares.
+- **Control multimedia y audio:** `Play/Pausa`, `Anterior`, `Siguiente` (`playerctl` / MPRIS) y volumen (`-5%`, `+5%`, `-10%`, `+10%`, `Mute` vía `pactl` / PipeWire / PulseAudio).
+- **Modo `Reposo TV` / `Despertar` (para notebook cerrada 24/7):** pausa la reproducción, cierra el perfil TV y apaga solo la salida de video HDMI (`xset dpms` en X11 / `kscreen-doctor --dpms` en KDE Wayland) **manteniendo FastAPI encendido** para despertar al instante desde el celular.
+- **Energía protegida:** `Suspender` y `Apagar` (`systemctl`) siempre detrás de un modal de confirmación con foco inicial en **Cancelar**.
+- **Pestaña `Mouse y teclado` (`/ws/touchpad`):** panel táctil en vivo (1 dedo mover/tap, 2 dedos scroll/click derecho, barra lateral de scroll, sensibilidad `1× / 1.6× / 2.6×`), teclado remoto (texto simple o `+ Enter`), accesos rápidos (`Atrás`, `Esc`, `Tab`, `Full`) y D-pad 3×3 (`⌫`, flechas, `OK`, `Espacio`, `±10s`).
+- **PWA mobile-first tema oscuro (`bg-slate-950`):** servida junto con `/api/*` y `/ws/*` desde un único origen en el puerto `8000` (sin bases de datos ni Redux).
+
+---
+
+## Arquitectura
+
+```text
+backend/                 # Python 3.11+ / FastAPI / Uvicorn / Pydantic / websockets
+  app/main.py            # Entrypoint, /api/health, montaje condicional de frontend/dist/
+  app/routers/           # apps.py, media.py, system.py, input.py (/api/* y /ws/touchpad)
+  app/services/          # linux_ctrl.py (wrappers subprocess con shell=False)
+  config/apps.json       # Allowlist editable de plataformas y navegador
+  tests/                 # Suite pytest con subprocess bloqueado/mockeado
+frontend/                # React + Vite + Tailwind CSS + lucide-react + vite-plugin-pwa
+deploy/                  # tv-remote.service (systemd --user) e install.sh
+```
+
+---
+
+## Requisitos del sistema
+
+- **OS:** Linux de escritorio (**Linux Mint XFCE**, **Lubuntu**, **Kubuntu**).
+- **Python:** `3.11+` (`python3-venv`, `python3-pip`).
+- **Node.js:** `20.19+` o `22+ LTS` *(solo para compilar `frontend/dist/`; también podés copiar un `dist/` precompilado y usar `--skip-build`)*.
+- **Paquetes del sistema:** `playerctl`, `pulseaudio-utils`, `avahi-daemon`, `procps`, y:
+  - **En X11 (Linux Mint / Lubuntu):** `xdotool` y `x11-xserver-utils` (`xset`).
+  - **En Wayland (Kubuntu 26.04+):** `ydotool` (`1.0.4+` con daemon `ydotoold`) y `kscreen-doctor` (incluido en KDE Plasma).
+- **Navegador (Widevine DRM):** se recomienda el `.deb` oficial de **Google Chrome** (evitar snaps que restringen `~/.tv-profile` o no incluyen Widevine).
+
+---
+
+## Instalación rápida (Linux Mint / Kubuntu)
+
+### 1. Instalar Google Chrome (recomendado para Netflix, Crunchyroll y Spotify)
+```bash
+cd /tmp
+curl -fLO https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+sudo apt install -y ./google-chrome-stable_current_amd64.deb
+rm -f google-chrome-stable_current_amd64.deb
+```
+
+### 2. Clonar y ejecutar el instalador (sin `sudo`)
+> **Importante:** ejecutá `install.sh` con tu **usuario normal de escritorio**, nunca con `sudo` ni como `root`. El script pedirá `sudo` solo para `apt` y `avahi-daemon`, e instalará el servicio bajo `systemd --user` para heredar pantalla y audio.
+
+```bash
+cd ~
+git clone https://github.com/EihtSlowFlow/NoSeMeOcurri-NombreA-n-007.git linux-tv-remote
+cd ~/linux-tv-remote
+./deploy/install.sh
+```
+
+Si en Ubuntu/Linux Mint `apt` trae un Node.js menor a `20.19`, instalá Node 22 antes (sin `-E` para compatibilidad con `sudo-rs`):
+```bash
+curl -fsSL https://deb.nodesource.com/setup_22.x | sudo bash -
+sudo apt-get install -y nodejs
+```
+
+**Opciones de `./deploy/install.sh`:**
+- `--skip-apt`: omite `apt-get` y `avahi-daemon` (útil para actualizaciones rápidas).
+- `--skip-build`: omite `npm ci && npm run build` (útil si copiaste `frontend/dist/` desde otra PC).
+- `--configure-ufw`: si `ufw` está activo, habilita TCP `8000` **solo** para `192.168.0.0/16`.
+
+El script es **idempotente**: volver a correrlo **no pisa** `backend/config/apps.json`.
+
+### 3. Actualizar más adelante
+```bash
+cd ~/linux-tv-remote
+git pull origin main
+./deploy/install.sh --skip-apt
+```
+
+---
+
+## Uso desde el celular
+
+Conectá el celular al **mismo Wi-Fi** y abrí (escribiendo **`http://` explícito, sin la `s`**):
+
+- `http://<hostname>.local:8000` *(resuelto por `avahi-daemon` / mDNS)*
+- o `http://<ip-de-la-notebook>:8000` *(verificá con `hostname -I` si tu celular no resuelve `.local`)*
+
+> **Nota sobre `http://` en red local:** algunos navegadores móviles intentan forzar `https://` automáticamente (en logs de `uvicorn` aparece `Invalid HTTP request received`). Escribí `http://` explícitamente o desactivá *"Usar siempre conexiones seguras"* para la IP local. Por la política de contextos seguros de Android Chrome, sobre `http://` el menú *Agregar a la pantalla principal* crea un acceso directo web; el control funciona completo igual.
+
+---
+
+## Personalizar plataformas (`backend/config/apps.json`)
+
+Editá `backend/config/apps.json` (se lee en cada solicitud, **no hace falta reiniciar** el servicio; en el celular tocá el indicador `En línea` para recargar):
+
+```json
+{
+  "browser_bin": "google-chrome",
+  "profile_dir": "~/.tv-profile",
+  "apps": [
+    { "id": "netflix", "name": "Netflix", "url": "https://www.netflix.com", "color": "#E50914" },
+    { "id": "youtube", "name": "YouTube", "url": "https://www.youtube.com", "color": "#FF0000" },
+    { "id": "crunchyroll", "name": "Crunchyroll", "url": "https://www.crunchyroll.com", "color": "#F47521" },
+    { "id": "spotify", "name": "Spotify", "url": "https://open.spotify.com", "color": "#1DB954" }
+  ]
+}
+```
+
+- Solo se permiten URLs `http://` o `https://` y colores hex `#RRGGBB`.
+- `browser_bin` puede cambiarse a `brave-browser` o `chromium` si usás otro navegador.
+- Como `~/.tv-profile` es un perfil real de Chrome, la primera vez iniciás sesión (y podés instalar una extensión bloqueadora de anuncios si querés) y queda persistido.
+
+---
+
+## Dejar la notebook cerrada 24/7 atrás del TV
+
+Si la notebook está dedicada al televisor y guardada:
+
+### 1. Evitar que suspenda al cerrar la tapa
+Creá un drop-in limpio en `/etc/systemd/logind.conf.d/tv-remote-lid.conf`:
+```bash
+sudo mkdir -p /etc/systemd/logind.conf.d
+sudo tee /etc/systemd/logind.conf.d/tv-remote-lid.conf >/dev/null <<'EOF'
+[Login]
+HandleLidSwitch=ignore
+HandleLidSwitchExternalPower=ignore
+HandleLidSwitchDocked=ignore
+EOF
+sudo systemctl restart systemd-logind
+```
+*(Advertencia: reiniciar `systemd-logind` puede cerrar la sesión gráfica actual; guardá tu trabajo o reiniciá la notebook).*
+
+### 2. Auto-login y sin bloqueo de pantalla
+Al ser un equipo exclusivo de living, activar el inicio de sesión automático permite que ante un reinicio o corte de luz vuelva directo al escritorio y `tv-remote.service` arranque solo:
+- **Linux Mint XFCE:** *Menú → Ventana de inicio de sesión → Usuarios → Inicio de sesión automático*, y desactivar bloqueo en *Administrador de energía* / *Light Locker*.
+- **Kubuntu (KDE Plasma):** *Preferencias del Sistema → Pantalla de inicio de sesión (SDDM) → Comportamiento → Iniciar sesión automáticamente*, y desactivar bloqueo en *Bloqueo de pantalla*.
+
+### 3. Día a día: usar `Reposo TV` / `Despertar`
+En vez de `Suspender` o `Apagar` cada noche, usá **`Reposo TV`** (apaga el HDMI y cierra Chrome dejando la notebook en bajo consumo y el servidor **online**) y **`Despertar`** (o tocá cualquier plataforma) para encender al instante.
+
+### 4. *(Opcional)* Wake-on-LAN si la suspendés o apagás
+Cuando el equipo está suspendido o apagado, FastAPI no corre y la web no puede despertarlo. Si conectás la notebook por **cable Ethernet**:
+1. Activá **Wake-on-LAN** en BIOS/UEFI.
+2. Habilitalo en la interfaz (ej. `sudo ethtool -s <interfaz> wol g`).
+3. Despertala con cualquier app de Wake-on-LAN en el celular (enviando el *magic packet* a su MAC).
+
+---
+
+## Notas para Wayland (Kubuntu)
+
+En **Linux Mint XFCE (X11)**, `xdotool` funciona directo sin ningún daemon extra.  
+En **Kubuntu (Wayland)**, `ydotool 1.0+` requiere el daemon **`ydotoold`** activo y acceso al socket:
+
+- **Prueba rápida:**
+  ```bash
+  sudo ydotoold --socket-path=/tmp/.ydotool_socket --socket-own="$(id -u):$(id -g)"
+  ```
+- **Para que el servicio `tv-remote.service` encuentre el socket:** creá `~/.config/tv-remote.env` (cargado automáticamente por la unidad):
+  ```bash
+  echo 'YDOTOOL_SOCKET=/tmp/.ydotool_socket' > ~/.config/tv-remote.env
+  systemctl --user restart tv-remote.service
+  ```
+- **Permiso permanente sin `sudo` para `ydotoold` (opcional):** regla `udev` dando acceso al grupo `input` sobre `/dev/uinput` (`KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"`), agregar tu usuario al grupo `input` y reloguear.
+- **Teclado en Wayland:** `ydotool type` inyecta keycodes crudos con layout US (para búsquedas en Wayland conviene escribir sin tildes ni `ñ`; en X11 `xdotool` respeta tu teclado).
+
+---
+
+## Seguridad en red local (LAN)
+
+- Usar únicamente en redes Wi-Fi privadas de confianza. Si `ufw` está activo:
+  ```bash
+  sudo ufw allow from 192.168.0.0/16 to any port 8000 proto tcp
+  ```
+- Todas las llamadas al SO usan `subprocess.run`/`Popen` con **`shell=False`** explícito y timeouts de `5 s`.
+- Validación Pydantic estricta (`extra="forbid"`), allowlists cerradas para `apps.json`, deltas de volumen (`±5%`, `±10%`) y teclas de navegación.
+- `WS /ws/touchpad` valida el header `Origin` (cierra con `1008` ante orígenes externos) y limita frames a `1024 B`.
+- El servicio corre **siempre sin privilegios `root`** (`systemd --user`) y no expone `stderr` ni rutas internas al cliente.
+
+---
+
+## Desarrollo local y tests
+
+- **Backend (puerto `8000`):**
+  ```bash
+  cd backend
+  python3 -m venv .venv
+  .venv/bin/pip install -r requirements-dev.txt
+  .venv/bin/uvicorn app.main:app --reload --port 8000
+  ```
+- **Frontend en desarrollo (puerto `5173`, proxifica `/api` y `/ws` a `:8000`):**
+  ```bash
+  cd frontend
+  npm ci
+  npm run dev
+  ```
+- **Tests automatizados (`subprocess` bloqueado y mockeado):**
+  ```bash
+  cd backend
+  .venv/bin/pytest -v
+  ```
+
+---
+
+## Comandos útiles y troubleshooting
+
+```bash
+# Estado y reinicio del servicio de usuario
+systemctl --user status tv-remote.service
+systemctl --user restart tv-remote.service
+
+# Logs en vivo
+journalctl --user -u tv-remote.service -f
+```
+
+- **`DISPLAY` vacío al arrancar en Linux Mint XFCE / LightDM:** agregá `DISPLAY=:0` en `~/.config/tv-remote.env` y reiniciá el servicio (`systemctl --user restart tv-remote.service`).
+- **`Invalid HTTP request received` en logs:** el celular abrió `https://` en vez de `http://`.
+- **La página vieja sigue cargando tras actualizar:** recargá dos veces en el celular para que el Service Worker (`autoUpdate`) active el nuevo bundle.
+- **No aparece `playerctl` o no responde Play/Pausa:** verificá que esté instalado (`sudo apt install -y playerctl`) y que haya un video/audio reproduciéndose.
+
+---
+
+## Licencia
+
+Ver [LICENSE](LICENSE).
