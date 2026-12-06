@@ -1,10 +1,34 @@
-from typing import Literal, get_args
+from typing import Annotated, Literal, Union, get_args
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 VolumeDelta = Literal["+5%", "-5%", "+10%", "-10%"]
 ALLOWED_VOLUME_DELTAS: frozenset[str] = frozenset(get_args(VolumeDelta))
+
+MouseButton = Literal["left", "right", "middle", "double"]
+ALLOWED_MOUSE_BUTTONS: frozenset[str] = frozenset(get_args(MouseButton))
+
+InputKey = Literal[
+    "up",
+    "down",
+    "left",
+    "right",
+    "enter",
+    "escape",
+    "backspace",
+    "tab",
+    "space",
+    "fullscreen",
+    "back",
+    "seek_back",
+    "seek_forward",
+]
+ALLOWED_INPUT_KEYS: frozenset[str] = frozenset(get_args(InputKey))
+
+MAX_POINTER_DELTA = 300
+MAX_SCROLL_TICKS = 10
+MAX_TYPE_TEXT_LENGTH = 200
 
 
 def _contains_whitespace_or_control(value: str) -> bool:
@@ -101,7 +125,86 @@ class ActionResponse(BaseModel):
     action: str
 
 
+def validate_input_text(value: str) -> str:
+    """Validate text sent to remote keyboard typing (no control characters)."""
+    if not value or len(value) > MAX_TYPE_TEXT_LENGTH:
+        raise ValueError(f"text must be between 1 and {MAX_TYPE_TEXT_LENGTH} characters")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        raise ValueError("text must not contain control characters")
+    return value
+
+
 class VolumeResponse(ActionResponse):
     action: Literal["volume"] = "volume"
     delta: VolumeDelta
+
+
+class InputStatusResponse(BaseModel):
+    status: Literal["ok"] = "ok"
+    session: Literal["wayland", "x11", "unknown"]
+    backend: Literal["ydotool", "xdotool"] | None
+    available: bool
+
+
+class MouseMoveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    dx: int = Field(ge=-MAX_POINTER_DELTA, le=MAX_POINTER_DELTA)
+    dy: int = Field(ge=-MAX_POINTER_DELTA, le=MAX_POINTER_DELTA)
+
+
+class MouseClickRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    button: MouseButton = "left"
+
+
+class MouseScrollRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    dy: int = Field(ge=-MAX_SCROLL_TICKS, le=MAX_SCROLL_TICKS)
+
+
+class KeyPressRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    key: InputKey
+
+
+class TextTypeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(min_length=1, max_length=MAX_TYPE_TEXT_LENGTH)
+    submit: bool = False
+
+    @field_validator("text")
+    @classmethod
+    def check_text(cls, value: str) -> str:
+        return validate_input_text(value)
+
+
+class WsMoveMessage(MouseMoveRequest):
+    type: Literal["move"]
+
+
+class WsClickMessage(MouseClickRequest):
+    type: Literal["click"]
+
+
+class WsScrollMessage(MouseScrollRequest):
+    type: Literal["scroll"]
+
+
+class WsKeyMessage(KeyPressRequest):
+    type: Literal["key"]
+
+
+class WsTypeMessage(TextTypeRequest):
+    type: Literal["type"]
+
+
+TouchpadMessage = Annotated[
+    Union[WsMoveMessage, WsClickMessage, WsScrollMessage, WsKeyMessage, WsTypeMessage],
+    Field(discriminator="type"),
+]
 

@@ -9,16 +9,16 @@
 
 ## Monorepo structure
 - `backend/app/main.py`: FastAPI entrypoint, router registration, and production static file mounting (`frontend/dist/`).
-- `backend/app/routers/`: HTTP route handlers (`apps.py`, `media.py`, `system.py`).
+- `backend/app/routers/`: HTTP/WebSocket route handlers (`apps.py`, `media.py`, `system.py`, `input.py`).
 - `backend/app/services/linux_ctrl.py`: Isolated OS command wrappers (`subprocess`).
 - `backend/config/apps.json`: User-editable list of streaming platforms and browser settings.
 - `backend/tests/`: Automated `pytest` suite with mocked `subprocess` calls.
 - `frontend/src/api/client.js`: Centralized `fetch` client targeting `/api/*`.
-- `frontend/src/components/`: Mobile-first remote UI (`AppGrid.jsx`, `MediaControls.jsx`, `PowerBar.jsx`).
+- `frontend/src/components/`: Mobile-first remote UI (`AppGrid.jsx`, `MediaControls.jsx`, `PowerBar.jsx`, `TouchpadPanel.jsx`).
 - `deploy/`: `tv-remote.service` (`systemd --user`) and `install.sh`.
 
 ## Runtime modes
-- **Development:** Vite dev server runs on `:5173` and proxies `/api/*` to FastAPI on `:8000`.
+- **Development:** Vite dev server runs on `:5173` and proxies `/api/*` and `/ws/*` to FastAPI on `:8000`.
 - **Production:** `npm run build` outputs `frontend/dist/`. FastAPI serves both `/api/*` and `/` on `:8000` (single origin, no CORS issues).
 
 ## API contract
@@ -36,6 +36,12 @@
 | `POST /api/system/wake` | Turn display back on | `kscreen-doctor --dpms on` (Wayland) / `xset dpms force on` + `xset s reset` (X11) |
 | `POST /api/system/suspend` | Suspend notebook | `systemctl suspend` |
 | `POST /api/system/poweroff` | Power off notebook | `systemctl poweroff` |
+| `GET /api/input/status` | Check session type and `xdotool`/`ydotool` availability | `shutil.which` |
+| `POST /api/input/click` | Trigger allowlisted mouse click (`left`/`right`/`middle`/`double`) | `xdotool click` (X11) / `ydotool click` (Wayland 1.0+) |
+| `POST /api/input/scroll` | Vertical scroll (`dy` in `[-10, 10]`) | `xdotool click 4/5` (X11) / `ydotool mousemove --wheel` (Wayland) |
+| `POST /api/input/key` | Press allowlisted navigation/shortcut key | `xdotool key` (X11) / `ydotool key` evdev codes (Wayland) |
+| `POST /api/input/type` | Type plain text (max 200 chars, no control chars, optional `submit`) | `xdotool type --` (X11) / `ydotool type --` (Wayland) |
+| `WS /ws/touchpad` | Live pointer `move`, `click`, `scroll`, `key`, `type` (same-origin guard) | Dispatched via `asyncio.to_thread` to `xdotool`/`ydotool` |
 
 ## Source of truth
 1. `backend/requirements.txt`, `frontend/package.json`, and `backend/config/apps.json`.

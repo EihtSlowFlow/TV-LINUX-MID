@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { RefreshCw, Tv } from 'lucide-react';
+import { MousePointer2, RefreshCw, SlidersHorizontal, Tv } from 'lucide-react';
 import {
   ApiError,
   adjustVolume,
@@ -18,6 +18,7 @@ import {
 import { AppGrid } from './components/AppGrid.jsx';
 import { MediaControls } from './components/MediaControls.jsx';
 import { PowerBar } from './components/PowerBar.jsx';
+import { TouchpadPanel } from './components/TouchpadPanel.jsx';
 
 const HEALTH_POLL_INTERVAL_MS = 30000;
 const FEEDBACK_DURATION_MS = 2200;
@@ -66,6 +67,7 @@ function formatErrorMessage(error, fallbackMessage) {
 }
 
 export default function App() {
+  const [activeTab, setActiveTab] = useState('remote');
   const [connectionStatus, setConnectionStatus] = useState('checking');
   const [apps, setApps] = useState([]);
   const [isLoadingApps, setIsLoadingApps] = useState(true);
@@ -357,15 +359,50 @@ export default function App() {
           </button>
         </header>
 
+        <nav
+          role="tablist"
+          aria-label="Modo del control"
+          className="mt-3 grid grid-cols-2 gap-1.5 rounded-2xl border border-slate-800/90 bg-slate-900/90 p-1"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'remote'}
+            onClick={() => setActiveTab('remote')}
+            className={`inline-flex min-h-10 touch-manipulation items-center justify-center gap-2 rounded-xl text-xs font-semibold transition select-none ${
+              activeTab === 'remote'
+                ? 'bg-slate-700/90 text-white shadow-xs'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+            Control
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'touchpad'}
+            onClick={() => setActiveTab('touchpad')}
+            className={`inline-flex min-h-10 touch-manipulation items-center justify-center gap-2 rounded-xl text-xs font-semibold transition select-none ${
+              activeTab === 'touchpad'
+                ? 'bg-slate-700/90 text-white shadow-xs'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <MousePointer2 className="h-4 w-4" aria-hidden="true" />
+            Mouse y teclado
+          </button>
+        </nav>
+
         {/* Fixed-height status slot avoids vertical layout shift under the thumb */}
         <div
           role="status"
           aria-live="polite"
-          className="my-2 flex min-h-8 items-center justify-center"
+          className="my-1.5 flex min-h-7 items-center justify-center"
         >
           {feedback && (
             <p
-              className={`max-w-full truncate rounded-full border px-3.5 py-1 text-xs font-medium ${
+              className={`max-w-full truncate rounded-full border px-3.5 py-0.5 text-xs font-medium ${
                 feedback.tone === 'error'
                   ? 'border-rose-500/40 bg-rose-950/60 text-rose-200'
                   : 'border-sky-500/35 bg-slate-900 text-sky-200'
@@ -377,61 +414,67 @@ export default function App() {
         </div>
 
         <main className="flex flex-1 flex-col justify-between gap-4 pb-1">
-          <AppGrid
-            apps={apps}
-            isLoading={isLoadingApps}
-            isOffline={controlsDisabled}
-            activeAppId={activeAppId}
-            launchingAppId={launchingAppId}
-            loadError={appsLoadError}
-            onLaunch={(entry) => handleLaunchApp(entry)}
-            onRelaunch={(entry) => handleLaunchApp(entry, { force: true })}
-            onRetry={() => refreshHealth({ showChecking: true, forceReloadApps: true })}
-          />
+          {activeTab === 'remote' ? (
+            <>
+              <AppGrid
+                apps={apps}
+                isLoading={isLoadingApps}
+                isOffline={controlsDisabled}
+                activeAppId={activeAppId}
+                launchingAppId={launchingAppId}
+                loadError={appsLoadError}
+                onLaunch={(entry) => handleLaunchApp(entry)}
+                onRelaunch={(entry) => handleLaunchApp(entry, { force: true })}
+                onRetry={() => refreshHealth({ showChecking: true, forceReloadApps: true })}
+              />
 
-          <MediaControls
-            disabled={controlsDisabled}
-            onPlayPause={() =>
-              runCommand(mediaPlayPause, {
-                successMessage: 'Play / Pausa',
-                errorMessage: 'Sin reproducción activa',
-              })
-            }
-            onPrev={() =>
-              runCommand(mediaPrev, {
-                successMessage: 'Anterior',
-                errorMessage: 'Sin reproducción activa',
-              })
-            }
-            onNext={() =>
-              runCommand(mediaNext, {
-                successMessage: 'Siguiente',
-                errorMessage: 'Sin reproducción activa',
-              })
-            }
-            onVolume={(delta) =>
-              runCommand(() => adjustVolume(delta), {
-                successMessage: `Volumen ${delta}`,
-                errorMessage: 'No se pudo ajustar el volumen',
-              })
-            }
-            onMute={() =>
-              runCommand(toggleMute, {
-                successMessage: 'Audio silenciado / activado',
-                errorMessage: 'No se pudo cambiar el silencio',
-              })
-            }
-          />
+              <MediaControls
+                disabled={controlsDisabled}
+                onPlayPause={() =>
+                  runCommand(mediaPlayPause, {
+                    successMessage: 'Play / Pausa',
+                    errorMessage: 'Sin reproducción activa',
+                  })
+                }
+                onPrev={() =>
+                  runCommand(mediaPrev, {
+                    successMessage: 'Anterior',
+                    errorMessage: 'Sin reproducción activa',
+                  })
+                }
+                onNext={() =>
+                  runCommand(mediaNext, {
+                    successMessage: 'Siguiente',
+                    errorMessage: 'Sin reproducción activa',
+                  })
+                }
+                onVolume={(delta) =>
+                  runCommand(() => adjustVolume(delta), {
+                    successMessage: `Volumen ${delta}`,
+                    errorMessage: 'No se pudo ajustar el volumen',
+                  })
+                }
+                onMute={() =>
+                  runCommand(toggleMute, {
+                    successMessage: 'Audio silenciado / activado',
+                    errorMessage: 'No se pudo cambiar el silencio',
+                  })
+                }
+              />
 
-          <PowerBar
-            disabled={isOffline}
-            screenAsleep={screenAsleep}
-            pendingAction={pendingPowerAction}
-            onStandby={handleStandby}
-            onWake={handleWake}
-            onSuspend={handleSuspend}
-            onPoweroff={handlePoweroff}
-          />
+              <PowerBar
+                disabled={isOffline}
+                screenAsleep={screenAsleep}
+                pendingAction={pendingPowerAction}
+                onStandby={handleStandby}
+                onWake={handleWake}
+                onSuspend={handleSuspend}
+                onPoweroff={handlePoweroff}
+              />
+            </>
+          ) : (
+            <TouchpadPanel isOffline={isOffline} onNotify={showFeedback} />
+          )}
         </main>
       </div>
     </div>

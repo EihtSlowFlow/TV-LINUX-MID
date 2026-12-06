@@ -128,3 +128,28 @@ export function poweroffSystem() {
   return postAction('/system/poweroff');
 }
 
+export function fetchInputStatus() {
+  return request('/input/status', { timeoutMs: HEALTH_TIMEOUT_MS });
+}
+
+export function sendMouseClick(button = 'left') {
+  return postAction('/input/click', { button });
+}
+
+export function sendMouseScroll(dy) {
+  return postAction('/input/scroll', { dy });
+}
+
+export function sendInputKey(key) {
+  return postAction('/input/key', { key });
+}
+
+export function sendInputText(text, { submit = false } = {}) {
+  return postAction('/input/type', { text, submit });
+}
+
+export function getTouchpadWsUrl() {
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${protocol}//${window.location.host}/ws/touchpad`;
+}
+

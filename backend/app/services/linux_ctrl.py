@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import shutil
 import subprocess
 import threading
 from collections.abc import Callable
@@ -10,11 +11,16 @@ from typing import Literal
 from pydantic import ValidationError
 
 from app.schemas import (
+    ALLOWED_INPUT_KEYS,
+    ALLOWED_MOUSE_BUTTONS,
     ALLOWED_VOLUME_DELTAS,
+    MAX_POINTER_DELTA,
+    MAX_SCROLL_TICKS,
     AppEntry,
     AppsConfig,
     validate_browser_bin,
     validate_http_url,
+    validate_input_text,
 )
 
 logger = logging.getLogger(__name__)
@@ -25,7 +31,56 @@ DEFAULT_AUDIO_SINK = "@DEFAULT_SINK@"
 MAX_FOCUS_PID_PROBES = 10
 
 SessionType = Literal["wayland", "x11", "unknown"]
+InputBackend = Literal["ydotool", "xdotool"]
 LaunchOutcome = Literal["launched", "focused", "already_running"]
+
+_XDOTOOL_KEY_MAP: dict[str, str] = {
+    "up": "Up",
+    "down": "Down",
+    "left": "Left",
+    "right": "Right",
+    "enter": "Return",
+    "escape": "Escape",
+    "backspace": "BackSpace",
+    "tab": "Tab",
+    "space": "space",
+    "fullscreen": "f",
+    "back": "Alt_L+Left",
+    "seek_back": "j",
+    "seek_forward": "l",
+}
+
+# Raw Linux evdev keycodes (linux/input-event-codes.h) required by ydotool 1.0+
+_YDOTOOL_KEY_MAP: dict[str, tuple[str, ...]] = {
+    "up": ("103:1", "103:0"),
+    "down": ("108:1", "108:0"),
+    "left": ("105:1", "105:0"),
+    "right": ("106:1", "106:0"),
+    "enter": ("28:1", "28:0"),
+    "escape": ("1:1", "1:0"),
+    "backspace": ("14:1", "14:0"),
+    "tab": ("15:1", "15:0"),
+    "space": ("57:1", "57:0"),
+    "fullscreen": ("33:1", "33:0"),
+    "back": ("56:1", "105:1", "105:0", "56:0"),
+    "seek_back": ("36:1", "36:0"),
+    "seek_forward": ("38:1", "38:0"),
+}
+
+_XDOTOOL_CLICK_MAP: dict[str, list[str]] = {
+    "left": ["xdotool", "click", "1"],
+    "right": ["xdotool", "click", "3"],
+    "middle": ["xdotool", "click", "2"],
+    "double": ["xdotool", "click", "--repeat", "2", "--delay", "80", "1"],
+}
+
+# ydotool 1.0+ click bitmasks: 0x40 (down) | 0x80 (up) = 0xC0 + button index
+_YDOTOOL_CLICK_MAP: dict[str, list[str]] = {
+    "left": ["ydotool", "click", "0xC0"],
+    "right": ["ydotool", "click", "0xC1"],
+    "middle": ["ydotool", "click", "0xC2"],
+    "double": ["ydotool", "click", "--repeat", "2", "--next-delay", "80", "0xC0"],
+}
 
 _state_lock = threading.Lock()
 _active_app_id: str | None = None
@@ -421,3 +476,90 @@ def suspend_system() -> None:
 
 def poweroff_system() -> None:
     _run_command(["systemctl", "poweroff"])
+
+
+def get_input_status() -> tuple[SessionType, InputBackend | None, bool]:
+    """Report active session type and whether its pointer/keyboard tool is installed."""
+    session = detect_session_type()
+    if session == "wayland":
+        return session, "ydotool", shutil.which("ydotool") is not None
+    if session == "x11":
+        return session, "xdotool", shutil.which("xdotool") is not None
+    return session, None, False
+
+
+def _require_input_session() -> Literal["wayland", "x11"]:
+    session = detect_session_type()
+    if session in ("wayland", "x11"):
+        return session
+    logger.error("Cannot inject input: neither WAYLAND_DISPLAY nor DISPLAY is set")
+    raise CommandExecutionError("input")
+
+
+def _validate_int_range(value: int, limit: int, name: str) -> None:
+    if isinstance(value, bool) or not isinstance(value, int) or not (-limit <= value <= limit):
+        raise ValueError(f"{name} must be an integer between -{limit} and {limit}")
+
+
+def move_pointer(dx: int, dy: int) -> None:
+    """Move mouse cursor relative to current position (X11 xdotool / Wayland ydotool)."""
+    _validate_int_range(dx, MAX_POINTER_DELTA, "dx")
+    _validate_int_range(dy, MAX_POINTER_DELTA, "dy")
+    if dx == 0 and dy == 0:
+        return
+
+    session = _require_input_session()
+    if session == "wayland":
+        _run_command(["ydotool", "mousemove", "--", str(dx), str(dy)])
+    else:
+        _run_command(["xdotool", "mousemove_relative", "--", str(dx), str(dy)])
+
+
+def click_mouse(button: str = "left") -> None:
+    """Trigger an allowlisted mouse click (left, right, middle, double)."""
+    if button not in ALLOWED_MOUSE_BUTTONS:
+        raise ValueError(f"Unsupported mouse button: {button}")
+
+    session = _require_input_session()
+    cmd = _YDOTOOL_CLICK_MAP[button] if session == "wayland" else _XDOTOOL_CLICK_MAP[button]
+    _run_command(cmd)
+
+
+def scroll_mouse(dy: int) -> None:
+    """Scroll vertically: positive dy scrolls down, negative dy scrolls up."""
+    _validate_int_range(dy, MAX_SCROLL_TICKS, "dy")
+    if dy == 0:
+        return
+
+    session = _require_input_session()
+    if session == "wayland":
+        # Linux REL_WHEEL uses positive for scroll up and negative for scroll down
+        _run_command(["ydotool", "mousemove", "--wheel", "--", "0", str(-dy)])
+    else:
+        button = "5" if dy > 0 else "4"
+        _run_command(["xdotool", "click", "--repeat", str(abs(dy)), button])
+
+
+def press_key(key: str) -> None:
+    """Send an allowlisted navigation or media shortcut key."""
+    if key not in ALLOWED_INPUT_KEYS:
+        raise ValueError(f"Unsupported input key: {key}")
+
+    session = _require_input_session()
+    if session == "wayland":
+        _run_command(["ydotool", "key", *_YDOTOOL_KEY_MAP[key]])
+    else:
+        _run_command(["xdotool", "key", "--clearmodifiers", _XDOTOOL_KEY_MAP[key]])
+
+
+def type_text(text: str, *, submit: bool = False) -> None:
+    """Type validated plain text without control characters into the focused window."""
+    validated = validate_input_text(text)
+    session = _require_input_session()
+    if session == "wayland":
+        _run_command(["ydotool", "type", "--key-delay", "12", "--", validated])
+    else:
+        _run_command(["xdotool", "type", "--clearmodifiers", "--delay", "12", "--", validated])
+
+    if submit:
+        press_key("enter")

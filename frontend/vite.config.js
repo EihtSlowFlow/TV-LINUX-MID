@@ -44,8 +44,8 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
-        // Never intercept backend API routes with the SPA offline fallback
-        navigateFallbackDenylist: [/^\/api\//],
+        // Never intercept backend API or WebSocket routes with the SPA offline fallback
+        navigateFallbackDenylist: [/^\/api\//, /^\/ws\//],
       },
     }),
   ],
@@ -55,6 +55,10 @@ export default defineConfig({
       '/api': {
         target: 'http://localhost:8000',
         changeOrigin: true,
+      },
+      '/ws': {
+        target: 'ws://localhost:8000',
+        ws: true,
       },
     },
   },
