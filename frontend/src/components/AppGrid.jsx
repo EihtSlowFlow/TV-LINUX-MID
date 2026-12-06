@@ -1,4 +1,4 @@
-import { Loader2, Play, RefreshCw, Tv, WifiOff } from 'lucide-react';
+import { Loader2, Play, RefreshCw, RotateCw, Tv, WifiOff } from 'lucide-react';
 
 const HEX_COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
 const FALLBACK_COLOR = '#64748b';
@@ -15,6 +15,7 @@ export function AppGrid({
   launchingAppId,
   loadError,
   onLaunch,
+  onRelaunch,
   onRetry,
 }) {
   if (isLoading && apps.length === 0) {
@@ -79,45 +80,70 @@ export function AppGrid({
           const isDisabled = isOffline || launchingAppId !== null;
 
           return (
-            <button
-              key={entry.id}
-              type="button"
-              disabled={isDisabled}
-              aria-busy={isLaunching}
-              aria-pressed={isActive}
-              aria-label={`Abrir ${entry.name}`}
-              onClick={() => onLaunch(entry)}
-              style={{
-                borderColor: isActive ? `${accent}CC` : `${accent}4D`,
-                backgroundImage: `linear-gradient(135deg, ${accent}${isActive ? '2E' : '1A'} 0%, rgba(15, 23, 42, 0.96) 72%)`,
-              }}
-              className="group relative flex min-h-20 touch-manipulation flex-col justify-between overflow-hidden rounded-2xl border bg-slate-900 p-3.5 text-left transition duration-100 select-none active:scale-95 disabled:opacity-45"
-            >
-              <div className="flex w-full items-center justify-between gap-2">
-                <span
-                  aria-hidden="true"
-                  style={{ backgroundColor: accent }}
-                  className="h-2.5 w-8 rounded-full shadow-xs"
-                />
+            <div key={entry.id} className="relative">
+              <button
+                type="button"
+                disabled={isDisabled}
+                aria-busy={isLaunching}
+                aria-pressed={isActive}
+                aria-label={isActive ? `Enfocar ${entry.name}` : `Abrir ${entry.name}`}
+                onClick={() => onLaunch(entry)}
+                style={{
+                  borderColor: isActive ? `${accent}CC` : `${accent}4D`,
+                  backgroundImage: `linear-gradient(135deg, ${accent}${isActive ? '2E' : '1A'} 0%, rgba(15, 23, 42, 0.96) 72%)`,
+                }}
+                className="group relative flex min-h-20 w-full touch-manipulation flex-col justify-between overflow-hidden rounded-2xl border bg-slate-900 p-3.5 text-left transition duration-100 select-none active:scale-95 disabled:opacity-45"
+              >
+                <div className="flex w-full items-center justify-between gap-2 pr-8">
+                  <div className="flex items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      style={{ backgroundColor: accent }}
+                      className="h-2.5 w-7 rounded-full shadow-xs"
+                    />
+                    {isActive && (
+                      <span className="text-[10px] font-semibold tracking-wide text-slate-200 uppercase">
+                        Activa
+                      </span>
+                    )}
+                  </div>
+                </div>
+
                 {isLaunching ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-slate-200" aria-hidden="true" />
-                ) : (
-                  <Play
-                    className={`h-4 w-4 transition ${
-                      isActive ? 'fill-slate-100 text-slate-100' : 'text-slate-500'
-                    }`}
+                  <Loader2
+                    className="absolute top-3.5 right-3.5 h-4 w-4 animate-spin text-slate-200"
                     aria-hidden="true"
                   />
+                ) : (
+                  !isActive && (
+                    <Play
+                      className="absolute top-3.5 right-3.5 h-4 w-4 text-slate-500 transition"
+                      aria-hidden="true"
+                    />
+                  )
                 )}
-              </div>
-              <span className="truncate pt-2 text-base font-semibold tracking-tight text-slate-100">
-                {entry.name}
-              </span>
-            </button>
+
+                <span className="truncate pt-2 text-base font-semibold tracking-tight text-slate-100">
+                  {entry.name}
+                </span>
+              </button>
+
+              {isActive && !isLaunching && (
+                <button
+                  type="button"
+                  disabled={isDisabled}
+                  aria-label={`Reiniciar ${entry.name}`}
+                  title={`Reiniciar ${entry.name}`}
+                  onClick={() => onRelaunch(entry)}
+                  className="absolute top-2 right-2 flex h-9 w-9 touch-manipulation items-center justify-center rounded-xl border border-slate-700/75 bg-slate-950/80 text-slate-300 transition select-none hover:text-white active:scale-90 disabled:opacity-40"
+                >
+                  <RotateCw className="h-4 w-4" aria-hidden="true" />
+                </button>
+              )}
+            </div>
           );
         })}
       </div>
     </section>
   );
 }
-

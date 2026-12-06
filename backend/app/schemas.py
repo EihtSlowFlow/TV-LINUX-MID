@@ -81,10 +81,12 @@ class HealthResponse(BaseModel):
 class AppsListResponse(BaseModel):
     status: Literal["ok"] = "ok"
     apps: list[AppEntry]
+    active_app_id: str | None = None
+    screen_asleep: bool = False
 
 
 class LaunchAppResponse(BaseModel):
-    status: Literal["launched"] = "launched"
+    status: Literal["launched", "focused", "already_running"] = "launched"
     app_id: str
 
 

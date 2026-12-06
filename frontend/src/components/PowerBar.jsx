@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Loader2, Moon, Power } from 'lucide-react';
+import { Loader2, Monitor, MonitorOff, Moon, Power } from 'lucide-react';
 
 const MODAL_COPY = {
   suspend: {
     title: '¿Suspender la notebook?',
     description:
-      'Se pausará el equipo y perderás la conexión remota hasta volver a encenderlo.',
+      'Se pausará el equipo y perderás la conexión remota hasta volver a encenderlo manualmente.',
     confirmLabel: 'Sí, suspender',
     confirmClass: 'bg-amber-500 text-slate-950 hover:bg-amber-400',
     iconClass: 'bg-amber-500/15 text-amber-300',
@@ -20,7 +20,15 @@ const MODAL_COPY = {
   },
 };
 
-export function PowerBar({ disabled, pendingAction, onSuspend, onPoweroff }) {
+export function PowerBar({
+  disabled,
+  screenAsleep,
+  pendingAction,
+  onStandby,
+  onWake,
+  onSuspend,
+  onPoweroff,
+}) {
   const [confirmTarget, setConfirmTarget] = useState(null);
   const cancelButtonRef = useRef(null);
   const isBusy = pendingAction !== null;
@@ -58,19 +66,61 @@ export function PowerBar({ disabled, pendingAction, onSuspend, onPoweroff }) {
 
   return (
     <>
-      <section aria-label="Energía del equipo" className="space-y-2.5">
+      <section aria-label="Pantalla y energía" className="space-y-2.5">
         <h2 className="px-1 text-xs font-semibold tracking-wider text-slate-400 uppercase">
-          Energía
+          Pantalla y energía
         </h2>
+
+        <div className="grid grid-cols-2 gap-3">
+          <button
+            type="button"
+            disabled={disabled || isBusy}
+            aria-label="Poner pantalla en reposo sin apagar el servidor"
+            aria-pressed={screenAsleep}
+            onClick={onStandby}
+            className={`flex min-h-16 touch-manipulation items-center justify-center gap-2 rounded-2xl border px-3 text-sm font-semibold transition duration-100 select-none active:scale-95 disabled:opacity-40 ${
+              screenAsleep
+                ? 'border-sky-400/45 bg-sky-950/45 text-sky-100'
+                : 'border-slate-700/80 bg-slate-900 text-slate-100 hover:bg-slate-800/90'
+            }`}
+          >
+            {pendingAction === 'standby' ? (
+              <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+            ) : (
+              <MonitorOff className="h-5 w-5 text-sky-300" aria-hidden="true" />
+            )}
+            Reposo TV
+          </button>
+
+          <button
+            type="button"
+            disabled={disabled || isBusy}
+            aria-label="Despertar pantalla del televisor"
+            onClick={onWake}
+            className={`flex min-h-16 touch-manipulation items-center justify-center gap-2 rounded-2xl border px-3 text-sm font-semibold transition duration-100 select-none active:scale-95 disabled:opacity-40 ${
+              screenAsleep
+                ? 'border-emerald-400/55 bg-emerald-950/50 text-emerald-100 hover:bg-emerald-950/70'
+                : 'border-slate-700/80 bg-slate-900 text-slate-100 hover:bg-slate-800/90'
+            }`}
+          >
+            {pendingAction === 'wake' ? (
+              <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Monitor className="h-5 w-5 text-emerald-300" aria-hidden="true" />
+            )}
+            Despertar
+          </button>
+        </div>
+
         <div className="grid grid-cols-2 gap-3">
           <button
             type="button"
             disabled={disabled || isBusy}
             aria-label="Suspender equipo"
             onClick={() => setConfirmTarget('suspend')}
-            className="flex min-h-16 touch-manipulation items-center justify-center gap-2.5 rounded-2xl border border-amber-500/25 bg-amber-950/25 px-4 text-sm font-semibold text-amber-200 transition duration-100 select-none hover:bg-amber-950/40 active:scale-95 disabled:opacity-40"
+            className="flex min-h-12 touch-manipulation items-center justify-center gap-2 rounded-xl border border-amber-500/25 bg-amber-950/25 px-3 text-xs font-semibold text-amber-200 transition duration-100 select-none hover:bg-amber-950/40 active:scale-95 disabled:opacity-40"
           >
-            <Moon className="h-5 w-5" aria-hidden="true" />
+            <Moon className="h-4 w-4" aria-hidden="true" />
             Suspender
           </button>
 
@@ -79,9 +129,9 @@ export function PowerBar({ disabled, pendingAction, onSuspend, onPoweroff }) {
             disabled={disabled || isBusy}
             aria-label="Apagar equipo"
             onClick={() => setConfirmTarget('poweroff')}
-            className="flex min-h-16 touch-manipulation items-center justify-center gap-2.5 rounded-2xl border border-rose-500/30 bg-rose-950/30 px-4 text-sm font-semibold text-rose-200 transition duration-100 select-none hover:bg-rose-950/45 active:scale-95 disabled:opacity-40"
+            className="flex min-h-12 touch-manipulation items-center justify-center gap-2 rounded-xl border border-rose-500/30 bg-rose-950/30 px-3 text-xs font-semibold text-rose-200 transition duration-100 select-none hover:bg-rose-950/45 active:scale-95 disabled:opacity-40"
           >
-            <Power className="h-5 w-5" aria-hidden="true" />
+            <Power className="h-4 w-4" aria-hidden="true" />
             Apagar
           </button>
         </div>
@@ -148,4 +198,3 @@ export function PowerBar({ disabled, pendingAction, onSuspend, onPoweroff }) {
     </>
   );
 }
-

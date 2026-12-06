@@ -32,7 +32,15 @@ def test_system_power_endpoints(
     assert kwargs["check"] is True
 
 
-@pytest.mark.parametrize("route", ["/api/system/suspend", "/api/system/poweroff"])
+@pytest.mark.parametrize(
+    "route",
+    [
+        "/api/system/standby",
+        "/api/system/wake",
+        "/api/system/suspend",
+        "/api/system/poweroff",
+    ],
+)
 def test_system_power_endpoints_reject_get(client: TestClient, route: str) -> None:
     response = client.get(route)
     assert response.status_code == 405
@@ -61,4 +69,91 @@ def test_system_nonzero_exit_does_not_leak_stderr(client: TestClient) -> None:
     assert response.status_code == 500
     assert response.json() == {"detail": "System command failed"}
     assert "login1" not in response.text
+
+
+def test_standby_and_wake_on_wayland(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+    commands: list[list[str]] = []
+
+    def fake_run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        assert kwargs["shell"] is False
+        commands.append(args)
+        return subprocess.CompletedProcess(args=args, returncode=0, stdout="", stderr="")
+
+    with patch("app.services.linux_ctrl.subprocess.run", side_effect=fake_run):
+        standby_resp = client.post("/api/system/standby")
+        assert standby_resp.status_code == 200
+        assert standby_resp.json() == {"status": "ok", "action": "standby"}
+        assert commands[0] == ["playerctl", "pause"]
+        assert commands[1][0:2] == ["pkill", "-f"]
+        assert commands[2] == ["kscreen-doctor", "--dpms", "off"]
+        assert client.get("/api/apps").json()["screen_asleep"] is True
+
+        commands.clear()
+        wake_resp = client.post("/api/system/wake")
+        assert wake_resp.status_code == 200
+        assert wake_resp.json() == {"status": "ok", "action": "wake"}
+        assert commands == [["kscreen-doctor", "--dpms", "on"]]
+        assert client.get("/api/apps").json()["screen_asleep"] is False
+
+
+def test_standby_and_wake_on_x11_tolerates_missing_playerctl(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setenv("XDG_SESSION_TYPE", "x11")
+    commands: list[list[str]] = []
+
+    def fake_run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        assert kwargs["shell"] is False
+        commands.append(args)
+        if args[0] == "playerctl":
+            raise FileNotFoundError("playerctl")
+        return subprocess.CompletedProcess(args=args, returncode=0, stdout="", stderr="")
+
+    with patch("app.services.linux_ctrl.subprocess.run", side_effect=fake_run):
+        assert client.post("/api/system/standby").status_code == 200
+        assert ["xset", "dpms", "force", "off"] in commands
+
+        commands.clear()
+        assert client.post("/api/system/wake").status_code == 200
+        assert commands == [
+            ["xset", "dpms", "force", "on"],
+            ["xset", "s", "reset"],
+        ]
+
+
+def test_wake_missing_display_binary_returns_500_without_leaking_name(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    with patch(
+        "app.services.linux_ctrl.subprocess.run",
+        side_effect=FileNotFoundError("kscreen-doctor"),
+    ):
+        response = client.post("/api/system/wake")
+
+    assert response.status_code == 500
+    assert response.json() == {"detail": "System command unavailable"}
+    assert "kscreen-doctor" not in response.text
+
+
+def test_wake_without_graphical_session_returns_500(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("XDG_SESSION_TYPE", raising=False)
+
+    response = client.post("/api/system/wake")
+    assert response.status_code == 500
+    assert response.json() == {"detail": "System command failed"}
 

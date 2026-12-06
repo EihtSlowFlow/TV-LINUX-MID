@@ -21,17 +21,19 @@
 - **Development:** Vite dev server runs on `:5173` and proxies `/api/*` to FastAPI on `:8000`.
 - **Production:** `npm run build` outputs `frontend/dist/`. FastAPI serves both `/api/*` and `/` on `:8000` (single origin, no CORS issues).
 
-## API contract (MVP)
+## API contract
 | Method & Route | Purpose | Underlying OS Action |
 |---|---|---|
 | `GET /api/health` | Liveness check | Returns `{"status": "ok"}` |
-| `GET /api/apps` | List configured platforms | Reads `backend/config/apps.json` |
-| `POST /api/apps/{app_id}` | Switch active platform in fullscreen | `pkill -f <profile_dir>` + `Popen([browser, --user-data-dir, --app, --start-fullscreen])` |
+| `GET /api/apps` | List configured platforms, `active_app_id`, and `screen_asleep` | Reads `backend/config/apps.json` (+ `pgrep -f <profile_dir>` when an app is marked active) |
+| `POST /api/apps/{app_id}` | Focus active platform if still alive, or switch fullscreen (`?force=true` restarts) | `pgrep -f` + best-effort `xdotool`/`kdotool`, or `pkill -f <profile_dir>` + `Popen([browser, --user-data-dir, --app, --start-fullscreen])` |
 | `POST /api/media/play-pause` | Toggle playback | `playerctl play-pause` |
 | `POST /api/media/next` | Next track/episode | `playerctl next` |
 | `POST /api/media/prev` | Previous track/episode | `playerctl previous` |
 | `POST /api/media/volume` | Adjust volume (`{"delta": "+5%"}`) | `pactl set-sink-volume @DEFAULT_SINK@ <delta>` |
 | `POST /api/media/mute` | Toggle mute | `pactl set-sink-mute @DEFAULT_SINK@ toggle` |
+| `POST /api/system/standby` | Turn display off while keeping API online | Best-effort `playerctl pause` + `pkill -f <profile_dir>` + `kscreen-doctor --dpms off` (Wayland) / `xset dpms force off` (X11) |
+| `POST /api/system/wake` | Turn display back on | `kscreen-doctor --dpms on` (Wayland) / `xset dpms force on` + `xset s reset` (X11) |
 | `POST /api/system/suspend` | Suspend notebook | `systemctl suspend` |
 | `POST /api/system/poweroff` | Power off notebook | `systemctl poweroff` |
 

@@ -80,11 +80,16 @@ export function checkHealth() {
 
 export async function fetchApps() {
   const data = await request('/apps');
-  return Array.isArray(data.apps) ? data.apps : [];
+  return {
+    apps: Array.isArray(data.apps) ? data.apps : [],
+    activeAppId: typeof data.active_app_id === 'string' ? data.active_app_id : null,
+    screenAsleep: Boolean(data.screen_asleep),
+  };
 }
 
-export function launchApp(appId) {
-  return postAction(`/apps/${encodeURIComponent(appId)}`);
+export function launchApp(appId, { force = false } = {}) {
+  const query = force ? '?force=true' : '';
+  return postAction(`/apps/${encodeURIComponent(appId)}${query}`);
 }
 
 export function mediaPlayPause() {
@@ -105,6 +110,14 @@ export function adjustVolume(delta) {
 
 export function toggleMute() {
   return postAction('/media/mute');
+}
+
+export function standbyDisplay() {
+  return postAction('/system/standby');
+}
+
+export function wakeDisplay() {
+  return postAction('/system/wake');
 }
 
 export function suspendSystem() {

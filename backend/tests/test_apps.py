@@ -13,6 +13,8 @@ def test_list_apps_returns_configured_platforms(client: TestClient) -> None:
 
     body = response.json()
     assert body["status"] == "ok"
+    assert body["active_app_id"] is None
+    assert body["screen_asleep"] is False
     assert "browser_bin" not in body
     assert "profile_dir" not in body
 
@@ -117,4 +119,181 @@ def test_apps_endpoints_return_generic_500_when_config_missing(
         assert response.status_code == 500
         assert response.json() == {"detail": "Server configuration error"}
         assert str(missing_path) not in response.text
+
+
+def test_relaunching_active_app_focuses_on_x11_without_restarting(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setenv("XDG_SESSION_TYPE", "x11")
+
+    expected_profile = os.path.normpath(os.path.expanduser("~/.tv-profile"))
+    commands_seen: list[list[str]] = []
+
+    def fake_run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        assert kwargs["shell"] is False
+        commands_seen.append(args)
+        if args == ["pkill", "-f", expected_profile]:
+            return subprocess.CompletedProcess(args=args, returncode=1, stdout="", stderr="")
+        if args == ["pgrep", "-f", expected_profile]:
+            return subprocess.CompletedProcess(args=args, returncode=0, stdout="4242\n", stderr="")
+        if args == ["xdotool", "search", "--onlyvisible", "--pid", "4242"]:
+            return subprocess.CompletedProcess(args=args, returncode=0, stdout="99001\n", stderr="")
+        if args == ["xdotool", "windowactivate", "99001"]:
+            return subprocess.CompletedProcess(args=args, returncode=0, stdout="", stderr="")
+        raise AssertionError(f"Unexpected command: {args}")
+
+    with (
+        patch("app.services.linux_ctrl.subprocess.run", side_effect=fake_run),
+        patch("app.services.linux_ctrl.subprocess.Popen", return_value=MagicMock()) as mock_popen,
+    ):
+        first = client.post("/api/apps/youtube")
+        second = client.post("/api/apps/youtube")
+
+    assert first.status_code == 200
+    assert first.json() == {"status": "launched", "app_id": "youtube"}
+    assert second.status_code == 200
+    assert second.json() == {"status": "focused", "app_id": "youtube"}
+    mock_popen.assert_called_once()
+    assert commands_seen.count(["pkill", "-f", expected_profile]) == 1
+
+
+def test_relaunching_active_app_returns_already_running_when_focus_unavailable(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+
+    expected_profile = os.path.normpath(os.path.expanduser("~/.tv-profile"))
+
+    def fake_run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if args[0] == "pkill":
+            return subprocess.CompletedProcess(args=args, returncode=1, stdout="", stderr="")
+        if args == ["pgrep", "-f", expected_profile]:
+            return subprocess.CompletedProcess(args=args, returncode=0, stdout="5150\n", stderr="")
+        if args[0] == "kdotool":
+            raise FileNotFoundError("kdotool")
+        raise AssertionError(f"Unexpected command: {args}")
+
+    with (
+        patch("app.services.linux_ctrl.subprocess.run", side_effect=fake_run),
+        patch("app.services.linux_ctrl.subprocess.Popen", return_value=MagicMock()) as mock_popen,
+    ):
+        assert client.post("/api/apps/netflix").json()["status"] == "launched"
+        second = client.post("/api/apps/netflix")
+
+    assert second.status_code == 200
+    assert second.json() == {"status": "already_running", "app_id": "netflix"}
+    mock_popen.assert_called_once()
+
+
+def test_force_query_param_relaunches_active_app(client: TestClient) -> None:
+    completed = subprocess.CompletedProcess(args=["pkill"], returncode=0, stdout="", stderr="")
+    with (
+        patch("app.services.linux_ctrl.subprocess.run", return_value=completed) as mock_run,
+        patch("app.services.linux_ctrl.subprocess.Popen", return_value=MagicMock()) as mock_popen,
+    ):
+        assert client.post("/api/apps/spotify").json() == {"status": "launched", "app_id": "spotify"}
+        forced = client.post("/api/apps/spotify?force=true")
+
+    assert forced.status_code == 200
+    assert forced.json() == {"status": "launched", "app_id": "spotify"}
+    assert mock_popen.call_count == 2
+    assert mock_run.call_count == 2
+
+
+def test_active_app_relaunches_if_browser_process_closed_manually(client: TestClient) -> None:
+    expected_profile = os.path.normpath(os.path.expanduser("~/.tv-profile"))
+
+    def fake_run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if args[0] == "pkill":
+            return subprocess.CompletedProcess(args=args, returncode=1, stdout="", stderr="")
+        if args == ["pgrep", "-f", expected_profile]:
+            return subprocess.CompletedProcess(args=args, returncode=1, stdout="", stderr="")
+        raise AssertionError(f"Unexpected command: {args}")
+
+    with (
+        patch("app.services.linux_ctrl.subprocess.run", side_effect=fake_run),
+        patch("app.services.linux_ctrl.subprocess.Popen", return_value=MagicMock()) as mock_popen,
+    ):
+        assert client.post("/api/apps/crunchyroll").json()["status"] == "launched"
+        second = client.post("/api/apps/crunchyroll")
+
+    assert second.status_code == 200
+    assert second.json() == {"status": "launched", "app_id": "crunchyroll"}
+    assert mock_popen.call_count == 2
+
+
+def test_list_apps_tracks_and_clears_active_app_id(client: TestClient) -> None:
+    expected_profile = os.path.normpath(os.path.expanduser("~/.tv-profile"))
+    browser_alive = True
+
+    def fake_run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if args[0] == "pkill":
+            return subprocess.CompletedProcess(args=args, returncode=1, stdout="", stderr="")
+        if args == ["pgrep", "-f", expected_profile]:
+            return subprocess.CompletedProcess(
+                args=args,
+                returncode=0 if browser_alive else 1,
+                stdout="7777\n" if browser_alive else "",
+                stderr="",
+            )
+        raise AssertionError(f"Unexpected command: {args}")
+
+    with (
+        patch("app.services.linux_ctrl.subprocess.run", side_effect=fake_run),
+        patch("app.services.linux_ctrl.subprocess.Popen", return_value=MagicMock()),
+    ):
+        client.post("/api/apps/netflix")
+        alive_body = client.get("/api/apps").json()
+        assert alive_body["active_app_id"] == "netflix"
+
+        browser_alive = False
+        closed_body = client.get("/api/apps").json()
+        assert closed_body["active_app_id"] is None
+
+
+def test_launching_app_while_screen_asleep_wakes_display(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+    seen: list[list[str]] = []
+
+    def fake_run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        seen.append(args)
+        return subprocess.CompletedProcess(args=args, returncode=0, stdout="", stderr="")
+
+    with (
+        patch("app.services.linux_ctrl.subprocess.run", side_effect=fake_run),
+        patch("app.services.linux_ctrl.subprocess.Popen", return_value=MagicMock()),
+    ):
+        assert client.post("/api/system/standby").status_code == 200
+        assert client.get("/api/apps").json()["screen_asleep"] is True
+
+        seen.clear()
+        response = client.post("/api/apps/netflix")
+        assert response.status_code == 200
+        assert ["kscreen-doctor", "--dpms", "on"] in seen
+        assert client.get("/api/apps").json()["screen_asleep"] is False
+
+
+def test_failed_switch_clears_previous_active_app(client: TestClient) -> None:
+    pkill_ok = subprocess.CompletedProcess(args=["pkill"], returncode=0, stdout="", stderr="")
+    with (
+        patch("app.services.linux_ctrl.subprocess.run", return_value=pkill_ok),
+        patch(
+            "app.services.linux_ctrl.subprocess.Popen",
+            side_effect=[MagicMock(), FileNotFoundError("google-chrome")],
+        ),
+    ):
+        assert client.post("/api/apps/netflix").status_code == 200
+        assert client.post("/api/apps/spotify").status_code == 500
+
+    assert client.get("/api/apps").json()["active_app_id"] is None
 

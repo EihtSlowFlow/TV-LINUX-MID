@@ -10,8 +10,10 @@ import {
   mediaPlayPause,
   mediaPrev,
   poweroffSystem,
+  standbyDisplay,
   suspendSystem,
   toggleMute,
+  wakeDisplay,
 } from './api/client.js';
 import { AppGrid } from './components/AppGrid.jsx';
 import { MediaControls } from './components/MediaControls.jsx';
@@ -69,6 +71,7 @@ export default function App() {
   const [isLoadingApps, setIsLoadingApps] = useState(true);
   const [appsLoadError, setAppsLoadError] = useState(null);
   const [activeAppId, setActiveAppId] = useState(null);
+  const [screenAsleep, setScreenAsleep] = useState(false);
   const [launchingAppId, setLaunchingAppId] = useState(null);
   const [pendingPowerAction, setPendingPowerAction] = useState(null);
   const [feedback, setFeedback] = useState(null);
@@ -103,8 +106,10 @@ export default function App() {
     setIsLoadingApps(true);
     setAppsLoadError(null);
     try {
-      const configuredApps = await fetchApps();
-      setApps(configuredApps);
+      const state = await fetchApps();
+      setApps(state.apps);
+      setActiveAppId(state.activeAppId);
+      setScreenAsleep(state.screenAsleep);
       setConnectionStatus('online');
     } catch (error) {
       if (error instanceof ApiError && error.isNetworkError) {
@@ -163,7 +168,7 @@ export default function App() {
 
     function handleVisibilityChange() {
       if (document.visibilityState === 'visible') {
-        refreshHealth();
+        refreshHealth({ forceReloadApps: true });
         startPolling();
       } else {
         stopPolling();
@@ -171,7 +176,7 @@ export default function App() {
     }
 
     function handleOnline() {
-      refreshHealth({ showChecking: true });
+      refreshHealth({ showChecking: true, forceReloadApps: true });
     }
 
     function handleOffline() {
@@ -199,19 +204,24 @@ export default function App() {
   const runCommand = useCallback(
     async (actionFn, { successMessage, errorMessage, onSuccess } = {}) => {
       try {
-        await actionFn();
+        const result = await actionFn();
         setConnectionStatus('online');
         triggerHaptic();
-        onSuccess?.();
-        if (successMessage) {
-          showFeedback(successMessage, 'success');
+        onSuccess?.(result);
+        const resolvedMessage =
+          typeof successMessage === 'function' ? successMessage(result) : successMessage;
+        if (resolvedMessage) {
+          showFeedback(resolvedMessage, 'success');
         }
         return true;
       } catch (error) {
         if (error instanceof ApiError && error.isNetworkError) {
           setConnectionStatus('offline');
         }
-        showFeedback(formatErrorMessage(error, errorMessage || 'No se pudo ejecutar el comando'), 'error');
+        showFeedback(
+          formatErrorMessage(error, errorMessage || 'No se pudo ejecutar el comando'),
+          'error',
+        );
         return false;
       }
     },
@@ -219,14 +229,21 @@ export default function App() {
   );
 
   const handleLaunchApp = useCallback(
-    async (entry) => {
+    async (entry, { force = false } = {}) => {
       if (launchingAppId !== null) return;
       setLaunchingAppId(entry.id);
       try {
-        await runCommand(() => launchApp(entry.id), {
-          successMessage: `Abriendo ${entry.name}`,
+        await runCommand(() => launchApp(entry.id, { force }), {
+          successMessage: (result) => {
+            if (result?.status === 'focused') return `Enfocando ${entry.name}`;
+            if (result?.status === 'already_running') return `${entry.name} ya está abierta`;
+            return force ? `Reiniciando ${entry.name}` : `Abriendo ${entry.name}`;
+          },
           errorMessage: `No se pudo abrir ${entry.name}`,
-          onSuccess: () => setActiveAppId(entry.id),
+          onSuccess: () => {
+            setActiveAppId(entry.id);
+            setScreenAsleep(false);
+          },
         });
       } finally {
         setLaunchingAppId(null);
@@ -234,6 +251,35 @@ export default function App() {
     },
     [launchingAppId, runCommand],
   );
+
+  const handleStandby = useCallback(async () => {
+    setPendingPowerAction('standby');
+    try {
+      await runCommand(standbyDisplay, {
+        successMessage: 'Pantalla en reposo',
+        errorMessage: 'No se pudo apagar la pantalla',
+        onSuccess: () => {
+          setActiveAppId(null);
+          setScreenAsleep(true);
+        },
+      });
+    } finally {
+      setPendingPowerAction(null);
+    }
+  }, [runCommand]);
+
+  const handleWake = useCallback(async () => {
+    setPendingPowerAction('wake');
+    try {
+      await runCommand(wakeDisplay, {
+        successMessage: 'Pantalla encendida',
+        errorMessage: 'No se pudo encender la pantalla',
+        onSuccess: () => setScreenAsleep(false),
+      });
+    } finally {
+      setPendingPowerAction(null);
+    }
+  }, [runCommand]);
 
   const handleSuspend = useCallback(async () => {
     setPendingPowerAction('suspend');
@@ -244,6 +290,7 @@ export default function App() {
       });
       if (ok) {
         setActiveAppId(null);
+        setScreenAsleep(false);
         setConnectionStatus('offline');
       }
     } finally {
@@ -260,6 +307,7 @@ export default function App() {
       });
       if (ok) {
         setActiveAppId(null);
+        setScreenAsleep(false);
         setConnectionStatus('offline');
       }
     } finally {
@@ -284,7 +332,13 @@ export default function App() {
               <h1 className="text-base font-semibold leading-tight tracking-tight text-slate-100">
                 TV Remote
               </h1>
-              <p className="text-[11px] text-slate-400">Control LAN</p>
+              <p className="text-[11px] text-slate-400">
+                {screenAsleep && !isOffline ? (
+                  <span className="text-sky-300">Pantalla en reposo</span>
+                ) : (
+                  'Control LAN'
+                )}
+              </p>
             </div>
           </div>
 
@@ -307,7 +361,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="my-2.5 flex min-h-8 items-center justify-center"
+          className="my-2 flex min-h-8 items-center justify-center"
         >
           {feedback && (
             <p
@@ -322,15 +376,16 @@ export default function App() {
           )}
         </div>
 
-        <main className="flex flex-1 flex-col justify-between gap-5 pb-2">
+        <main className="flex flex-1 flex-col justify-between gap-4 pb-1">
           <AppGrid
             apps={apps}
             isLoading={isLoadingApps}
-            isOffline={isOffline}
+            isOffline={controlsDisabled}
             activeAppId={activeAppId}
             launchingAppId={launchingAppId}
             loadError={appsLoadError}
-            onLaunch={handleLaunchApp}
+            onLaunch={(entry) => handleLaunchApp(entry)}
+            onRelaunch={(entry) => handleLaunchApp(entry, { force: true })}
             onRetry={() => refreshHealth({ showChecking: true, forceReloadApps: true })}
           />
 
@@ -370,7 +425,10 @@ export default function App() {
 
           <PowerBar
             disabled={isOffline}
+            screenAsleep={screenAsleep}
             pendingAction={pendingPowerAction}
+            onStandby={handleStandby}
+            onWake={handleWake}
             onSuspend={handleSuspend}
             onPoweroff={handlePoweroff}
           />
@@ -379,4 +437,3 @@ export default function App() {
     </div>
   );
 }
-
