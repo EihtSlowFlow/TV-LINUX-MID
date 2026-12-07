@@ -1,9 +1,10 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
+from app.auth import require_pin
 from app.schemas import AppsListResponse, LaunchAppResponse
 from app.services import linux_ctrl
 
-router = APIRouter(prefix="/api/apps", tags=["apps"])
+router = APIRouter(prefix="/api/apps", tags=["apps"], dependencies=[Depends(require_pin)])
 
 
 @router.get("", response_model=AppsListResponse)

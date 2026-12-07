@@ -18,7 +18,11 @@ import {
   Undo2,
 } from 'lucide-react';
 import {
+  WS_CLOSE_RATE_LIMITED,
+  WS_CLOSE_UNAUTHORIZED,
+  clearStoredPin,
   fetchInputStatus,
+  getStoredPin,
   getTouchpadWsUrl,
   sendInputKey,
   sendInputText,
@@ -52,7 +56,14 @@ function vibrateLight() {
   }
 }
 
-export function TouchpadPanel({ isOffline, onNotify }) {
+export function TouchpadPanel({
+  isOffline,
+  pinRequired = false,
+  isLocked = false,
+  authRevision = 0,
+  onAuthRequired,
+  onNotify,
+}) {
   const [wsStatus, setWsStatus] = useState('connecting');
   const [inputStatus, setInputStatus] = useState(null);
   const [sensitivityId, setSensitivityId] = useState('normal');
@@ -60,6 +71,7 @@ export function TouchpadPanel({ isOffline, onNotify }) {
   const [isSendingText, setIsSendingText] = useState(false);
 
   const wsRef = useRef(null);
+  const wsAuthedRef = useRef(false);
   const reconnectTimerRef = useRef(null);
   const reconnectDelayRef = useRef(WS_RECONNECT_BASE_MS);
   const lastErrorToastRef = useRef(0);
@@ -92,6 +104,10 @@ export function TouchpadPanel({ isOffline, onNotify }) {
       if (now - lastErrorToastRef.current < WS_ERROR_THROTTLE_MS) return;
       lastErrorToastRef.current = now;
 
+      if (detail === 'Too many PIN attempts') {
+        onNotify('Demasiados intentos de PIN. Esperá un minuto.', 'error');
+        return;
+      }
       if (detail === 'System command unavailable') {
         const tool = sessionRef.current === 'wayland' ? 'ydotool' : 'xdotool';
         onNotify(`Falta instalar ${tool} en la notebook`, 'error');
@@ -106,8 +122,26 @@ export function TouchpadPanel({ isOffline, onNotify }) {
     [onNotify],
   );
 
+  const handleHttpError = useCallback(
+    (error) => {
+      if (error?.status === 401) {
+        if (error.detail === 'Invalid PIN') {
+          clearStoredPin();
+        }
+        onAuthRequired?.(error.detail === 'Invalid PIN' ? 'PIN incorrecto.' : null);
+        return;
+      }
+      if (error?.status === 429) {
+        notifyErrorThrottled('Too many PIN attempts');
+        return;
+      }
+      notifyErrorThrottled(error?.detail);
+    },
+    [notifyErrorThrottled, onAuthRequired],
+  );
+
   useEffect(() => {
-    if (isOffline) return undefined;
+    if (isOffline || isLocked) return undefined;
     let cancelled = false;
 
     fetchInputStatus()
@@ -116,18 +150,22 @@ export function TouchpadPanel({ isOffline, onNotify }) {
         setInputStatus(status);
         sessionRef.current = status.session || 'unknown';
       })
-      .catch(() => {
-        // Non-blocking: actions will still surface errors if host is unreachable
+      .catch((error) => {
+        if (!cancelled && error?.status === 401) {
+          if (error.detail === 'Invalid PIN') clearStoredPin();
+          onAuthRequired?.(error.detail === 'Invalid PIN' ? 'PIN incorrecto.' : null);
+        }
       });
 
     return () => {
       cancelled = true;
     };
-  }, [isOffline]);
+  }, [authRevision, isLocked, isOffline, onAuthRequired]);
 
   useEffect(() => {
-    if (isOffline) {
-      setWsStatus('offline');
+    if (isOffline || isLocked) {
+      setWsStatus(isOffline ? 'offline' : 'connecting');
+      wsAuthedRef.current = false;
       wsRef.current?.close();
       wsRef.current = null;
       return undefined;
@@ -145,6 +183,7 @@ export function TouchpadPanel({ isOffline, onNotify }) {
     function connect() {
       if (disposed || document.visibilityState === 'hidden') return;
       clearReconnect();
+      wsAuthedRef.current = false;
       setWsStatus('connecting');
 
       const socket = new WebSocket(getTouchpadWsUrl());
@@ -155,14 +194,35 @@ export function TouchpadPanel({ isOffline, onNotify }) {
           socket.close();
           return;
         }
-        reconnectDelayRef.current = WS_RECONNECT_BASE_MS;
-        setWsStatus('open');
+        const storedPin = getStoredPin();
+        if (pinRequired && !storedPin) {
+          socket.close();
+          onAuthRequired?.(null);
+          return;
+        }
+        if (storedPin) {
+          socket.send(JSON.stringify({ type: 'auth', pin: storedPin }));
+        }
+        if (!pinRequired) {
+          wsAuthedRef.current = true;
+          reconnectDelayRef.current = WS_RECONNECT_BASE_MS;
+          setWsStatus('open');
+        }
       });
 
       socket.addEventListener('message', (event) => {
         try {
           const payload = JSON.parse(event.data);
+          if (payload?.status === 'ok' && payload?.type === 'auth') {
+            wsAuthedRef.current = true;
+            reconnectDelayRef.current = WS_RECONNECT_BASE_MS;
+            setWsStatus('open');
+            return;
+          }
           if (payload?.status === 'error') {
+            if (payload.detail === 'Invalid PIN' || payload.detail === 'PIN required') {
+              return;
+            }
             notifyErrorThrottled(payload.detail);
           }
         } catch {
@@ -170,11 +230,26 @@ export function TouchpadPanel({ isOffline, onNotify }) {
         }
       });
 
-      socket.addEventListener('close', () => {
+      socket.addEventListener('close', (event) => {
         if (wsRef.current === socket) {
           wsRef.current = null;
         }
+        wsAuthedRef.current = false;
         if (disposed) return;
+
+        if (event.code === WS_CLOSE_UNAUTHORIZED) {
+          const hadPin = Boolean(getStoredPin());
+          if (hadPin) clearStoredPin();
+          setWsStatus('connecting');
+          onAuthRequired?.(hadPin ? 'PIN incorrecto.' : null);
+          return;
+        }
+        if (event.code === WS_CLOSE_RATE_LIMITED) {
+          setWsStatus('connecting');
+          notifyErrorThrottled('Too many PIN attempts');
+          return;
+        }
+
         setWsStatus('reconnecting');
         if (document.visibilityState === 'visible') {
           const delay = reconnectDelayRef.current;
@@ -196,6 +271,7 @@ export function TouchpadPanel({ isOffline, onNotify }) {
         }
       } else {
         clearReconnect();
+        wsAuthedRef.current = false;
         wsRef.current?.close();
         wsRef.current = null;
       }
@@ -212,14 +288,15 @@ export function TouchpadPanel({ isOffline, onNotify }) {
         flushTimerRef.current = null;
       }
       document.removeEventListener('visibilitychange', handleVisibility);
+      wsAuthedRef.current = false;
       wsRef.current?.close();
       wsRef.current = null;
     };
-  }, [isOffline, notifyErrorThrottled]);
+  }, [authRevision, isLocked, isOffline, notifyErrorThrottled, onAuthRequired, pinRequired]);
 
   const sendWsPayload = useCallback((payload) => {
     const socket = wsRef.current;
-    if (socket && socket.readyState === WebSocket.OPEN) {
+    if (socket && socket.readyState === WebSocket.OPEN && wsAuthedRef.current) {
       socket.send(JSON.stringify(payload));
       return true;
     }
@@ -262,10 +339,10 @@ export function TouchpadPanel({ isOffline, onNotify }) {
       try {
         await sendMouseClick(button);
       } catch (error) {
-        notifyErrorThrottled(error?.detail);
+        handleHttpError(error);
       }
     },
-    [isOffline, notifyErrorThrottled, sendWsPayload],
+    [handleHttpError, isOffline, sendWsPayload],
   );
 
   const triggerScroll = useCallback(
@@ -275,10 +352,10 @@ export function TouchpadPanel({ isOffline, onNotify }) {
       try {
         await sendMouseScroll(dy);
       } catch (error) {
-        notifyErrorThrottled(error?.detail);
+        handleHttpError(error);
       }
     },
-    [isOffline, notifyErrorThrottled, sendWsPayload],
+    [handleHttpError, isOffline, sendWsPayload],
   );
 
   const triggerKey = useCallback(
@@ -293,10 +370,10 @@ export function TouchpadPanel({ isOffline, onNotify }) {
         await sendInputKey(key);
         if (feedbackLabel) onNotify(feedbackLabel, 'success');
       } catch (error) {
-        notifyErrorThrottled(error?.detail);
+        handleHttpError(error);
       }
     },
-    [isOffline, notifyErrorThrottled, onNotify, sendWsPayload],
+    [handleHttpError, isOffline, onNotify, sendWsPayload],
   );
 
   const handleSendText = useCallback(
@@ -310,12 +387,12 @@ export function TouchpadPanel({ isOffline, onNotify }) {
         setTextDraft('');
         onNotify(submit ? 'Texto enviado + Enter' : 'Texto enviado', 'success');
       } catch (error) {
-        notifyErrorThrottled(error?.detail);
+        handleHttpError(error);
       } finally {
         setIsSendingText(false);
       }
     },
-    [isOffline, isSendingText, notifyErrorThrottled, onNotify, textDraft],
+    [handleHttpError, isOffline, isSendingText, onNotify, textDraft],
   );
 
   function getTwoFingerMidY(map) {

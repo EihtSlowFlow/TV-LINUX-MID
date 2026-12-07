@@ -4,6 +4,7 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
+from app import auth
 from app.main import app
 from app.services import linux_ctrl
 
@@ -13,11 +14,14 @@ def _block_real_subprocess(*args: object, **kwargs: object) -> object:
 
 
 @pytest.fixture(autouse=True)
-def reset_linux_ctrl_state() -> Iterator[None]:
-    """Isolate in-memory active app and standby flags across tests."""
+def reset_linux_ctrl_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Isolate in-memory active app, standby, and PIN auth state across tests."""
+    monkeypatch.delenv(auth.PIN_ENV_VAR, raising=False)
     linux_ctrl.reset_runtime_state()
+    auth.reset_auth_state()
     yield
     linux_ctrl.reset_runtime_state()
+    auth.reset_auth_state()
 
 
 @pytest.fixture(autouse=True)

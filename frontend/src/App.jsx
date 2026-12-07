@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { MousePointer2, RefreshCw, SlidersHorizontal, Tv } from 'lucide-react';
+import { Lock, MousePointer2, RefreshCw, SlidersHorizontal, Tv } from 'lucide-react';
 import {
   ApiError,
   adjustVolume,
   checkHealth,
+  clearStoredPin,
   fetchApps,
+  fetchAuthStatus,
+  getStoredPin,
   launchApp,
   mediaNext,
   mediaPlayPause,
   mediaPrev,
   poweroffSystem,
+  setStoredPin,
   standbyDisplay,
   suspendSystem,
   toggleMute,
@@ -17,6 +21,7 @@ import {
 } from './api/client.js';
 import { AppGrid } from './components/AppGrid.jsx';
 import { MediaControls } from './components/MediaControls.jsx';
+import { PinModal } from './components/PinModal.jsx';
 import { PowerBar } from './components/PowerBar.jsx';
 import { TouchpadPanel } from './components/TouchpadPanel.jsx';
 
@@ -53,6 +58,12 @@ function formatErrorMessage(error, fallbackMessage) {
     if (error.isNetworkError) {
       return 'Sin conexión con la notebook';
     }
+    if (error.status === 401) {
+      return 'Se requiere PIN para continuar';
+    }
+    if (error.status === 429) {
+      return 'Demasiados intentos de PIN. Esperá un minuto.';
+    }
     if (error.status === 404) {
       return 'Plataforma no encontrada en apps.json';
     }
@@ -69,6 +80,10 @@ function formatErrorMessage(error, fallbackMessage) {
 export default function App() {
   const [activeTab, setActiveTab] = useState('remote');
   const [connectionStatus, setConnectionStatus] = useState('checking');
+  const [pinRequired, setPinRequired] = useState(false);
+  const [isPinModalOpen, setIsPinModalOpen] = useState(false);
+  const [pinModalError, setPinModalError] = useState(null);
+  const [authRevision, setAuthRevision] = useState(0);
   const [apps, setApps] = useState([]);
   const [isLoadingApps, setIsLoadingApps] = useState(true);
   const [appsLoadError, setAppsLoadError] = useState(null);
@@ -80,10 +95,15 @@ export default function App() {
 
   const feedbackTimerRef = useRef(null);
   const appsCountRef = useRef(0);
+  const isPinModalOpenRef = useRef(false);
 
   useEffect(() => {
     appsCountRef.current = apps.length;
   }, [apps.length]);
+
+  useEffect(() => {
+    isPinModalOpenRef.current = isPinModalOpen;
+  }, [isPinModalOpen]);
 
   const showFeedback = useCallback((message, tone = 'info') => {
     if (feedbackTimerRef.current !== null) {
@@ -104,19 +124,51 @@ export default function App() {
     };
   }, []);
 
+  const openPinPrompt = useCallback((errorText = null) => {
+    setPinRequired(true);
+    setPinModalError(errorText);
+    setIsPinModalOpen(true);
+  }, []);
+
   const loadApps = useCallback(async () => {
     setIsLoadingApps(true);
     setAppsLoadError(null);
     try {
+      const authStatus = await fetchAuthStatus();
+      const requiresPin = Boolean(authStatus.pin_required);
+      setPinRequired(requiresPin);
+      setConnectionStatus('online');
+
+      if (!requiresPin) {
+        if (getStoredPin()) clearStoredPin();
+        setIsPinModalOpen(false);
+        setPinModalError(null);
+      } else if (!getStoredPin()) {
+        setPinModalError(null);
+        setIsPinModalOpen(true);
+        return;
+      }
+
       const state = await fetchApps();
       setApps(state.apps);
       setActiveAppId(state.activeAppId);
       setScreenAsleep(state.screenAsleep);
+      setIsPinModalOpen(false);
+      setPinModalError(null);
       setConnectionStatus('online');
     } catch (error) {
       if (error instanceof ApiError && error.isNetworkError) {
         setConnectionStatus('offline');
         setAppsLoadError('Notebook desconectada o servidor detenido.');
+      } else if (error instanceof ApiError && error.status === 401) {
+        setConnectionStatus('online');
+        if (error.detail === 'Invalid PIN') {
+          clearStoredPin();
+        }
+        openPinPrompt(error.detail === 'Invalid PIN' ? 'PIN incorrecto.' : null);
+      } else if (error instanceof ApiError && error.status === 429) {
+        setConnectionStatus('online');
+        openPinPrompt('Demasiados intentos. Esperá un minuto.');
       } else {
         setConnectionStatus('online');
         setAppsLoadError(formatErrorMessage(error, 'No se pudo leer apps.json.'));
@@ -124,6 +176,27 @@ export default function App() {
     } finally {
       setIsLoadingApps(false);
     }
+  }, [openPinPrompt]);
+
+  const handlePinUnlocked = useCallback(
+    (verifiedPin) => {
+      setStoredPin(verifiedPin);
+      setIsPinModalOpen(false);
+      setPinModalError(null);
+      setAuthRevision((prev) => prev + 1);
+      triggerHaptic();
+      showFeedback('Control desbloqueado', 'success');
+      loadApps();
+    },
+    [loadApps, showFeedback],
+  );
+
+  const handleLock = useCallback(() => {
+    clearStoredPin();
+    setApps([]);
+    setActiveAppId(null);
+    setPinModalError(null);
+    setIsPinModalOpen(true);
   }, []);
 
   const refreshHealth = useCallback(
@@ -134,7 +207,7 @@ export default function App() {
       try {
         await checkHealth();
         setConnectionStatus('online');
-        if (forceReloadApps || appsCountRef.current === 0) {
+        if (forceReloadApps || (appsCountRef.current === 0 && !isPinModalOpenRef.current)) {
           await loadApps();
         }
       } catch {
@@ -219,6 +292,13 @@ export default function App() {
       } catch (error) {
         if (error instanceof ApiError && error.isNetworkError) {
           setConnectionStatus('offline');
+        } else if (error instanceof ApiError && error.status === 401) {
+          setConnectionStatus('online');
+          if (error.detail === 'Invalid PIN') {
+            clearStoredPin();
+          }
+          openPinPrompt(error.detail === 'Invalid PIN' ? 'PIN incorrecto.' : null);
+          return false;
         }
         showFeedback(
           formatErrorMessage(error, errorMessage || 'No se pudo ejecutar el comando'),
@@ -227,7 +307,7 @@ export default function App() {
         return false;
       }
     },
-    [showFeedback],
+    [openPinPrompt, showFeedback],
   );
 
   const handleLaunchApp = useCallback(
@@ -344,19 +424,33 @@ export default function App() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => refreshHealth({ showChecking: true, forceReloadApps: true })}
-            aria-label={`Estado: ${statusMeta.label}. Tocar para actualizar conexión`}
-            className={`inline-flex min-h-10 touch-manipulation items-center gap-2 rounded-full border px-3 text-xs font-medium transition select-none active:scale-95 ${statusMeta.pillClass}`}
-          >
-            <span className={`h-2 w-2 rounded-full ${statusMeta.dotClass}`} aria-hidden="true" />
-            <span>{statusMeta.label}</span>
-            <RefreshCw
-              className={`h-3.5 w-3.5 opacity-75 ${isChecking ? 'animate-spin' : ''}`}
-              aria-hidden="true"
-            />
-          </button>
+          <div className="flex items-center gap-2">
+            {pinRequired && !isPinModalOpen && (
+              <button
+                type="button"
+                onClick={handleLock}
+                aria-label="Bloquear control y borrar PIN guardado"
+                title="Bloquear control"
+                className="flex h-10 w-10 touch-manipulation items-center justify-center rounded-full border border-slate-700 bg-slate-900 text-slate-300 transition select-none hover:text-white active:scale-95"
+              >
+                <Lock className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => refreshHealth({ showChecking: true, forceReloadApps: true })}
+              aria-label={`Estado: ${statusMeta.label}. Tocar para actualizar conexión`}
+              className={`inline-flex min-h-10 touch-manipulation items-center gap-2 rounded-full border px-3 text-xs font-medium transition select-none active:scale-95 ${statusMeta.pillClass}`}
+            >
+              <span className={`h-2 w-2 rounded-full ${statusMeta.dotClass}`} aria-hidden="true" />
+              <span>{statusMeta.label}</span>
+              <RefreshCw
+                className={`h-3.5 w-3.5 opacity-75 ${isChecking ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+            </button>
+          </div>
         </header>
 
         <nav
@@ -473,10 +567,21 @@ export default function App() {
               />
             </>
           ) : (
-            <TouchpadPanel isOffline={isOffline} onNotify={showFeedback} />
+            <TouchpadPanel
+              isOffline={isOffline}
+              pinRequired={pinRequired}
+              isLocked={isPinModalOpen}
+              authRevision={authRevision}
+              onAuthRequired={openPinPrompt}
+              onNotify={showFeedback}
+            />
           )}
         </main>
       </div>
+
+      {isPinModalOpen && !isOffline && (
+        <PinModal initialError={pinModalError} onUnlocked={handlePinUnlocked} />
+      )}
     </div>
   );
 }

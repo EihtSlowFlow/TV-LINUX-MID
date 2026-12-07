@@ -9,12 +9,13 @@
 
 ## Monorepo structure
 - `backend/app/main.py`: FastAPI entrypoint, router registration, and production static file mounting (`frontend/dist/`).
+- `backend/app/auth.py`: Optional `TV_REMOTE_PIN` guard (`X-TV-Pin`, constant-time compare, per-IP rate limiting).
 - `backend/app/routers/`: HTTP/WebSocket route handlers (`apps.py`, `media.py`, `system.py`, `input.py`).
 - `backend/app/services/linux_ctrl.py`: Isolated OS command wrappers (`subprocess`).
 - `backend/config/apps.json`: User-editable list of streaming platforms and browser settings.
 - `backend/tests/`: Automated `pytest` suite with mocked `subprocess` calls.
 - `frontend/src/api/client.js`: Centralized `fetch` client targeting `/api/*`.
-- `frontend/src/components/`: Mobile-first remote UI (`AppGrid.jsx`, `MediaControls.jsx`, `PowerBar.jsx`, `TouchpadPanel.jsx`).
+- `frontend/src/components/`: Mobile-first remote UI (`AppGrid.jsx`, `MediaControls.jsx`, `PowerBar.jsx`, `TouchpadPanel.jsx`, `PinModal.jsx`).
 - `deploy/`: `tv-remote.service` (`systemd --user`) and `install.sh`.
 
 ## Runtime modes
@@ -24,7 +25,9 @@
 ## API contract
 | Method & Route | Purpose | Underlying OS Action |
 |---|---|---|
-| `GET /api/health` | Liveness check | Returns `{"status": "ok"}` |
+| `GET /api/health` | Liveness check (public) | Returns `{"status": "ok"}` |
+| `GET /api/auth/status` | Check whether `TV_REMOTE_PIN` is enabled (public) | Reads `os.environ["TV_REMOTE_PIN"]` |
+| `POST /api/auth/verify` | Validate PIN candidate (`{"pin": "..."}`, rate-limited) | Constant-time `secrets.compare_digest` (`401`/`429`) |
 | `GET /api/apps` | List configured platforms, `active_app_id`, and `screen_asleep` | Reads `backend/config/apps.json` (+ `pgrep -f <profile_dir>` when an app is marked active) |
 | `POST /api/apps/{app_id}` | Focus active platform if still alive, or switch fullscreen (`?force=true` restarts) | `pgrep -f` + best-effort `xdotool`/`kdotool`, or `pkill -f <profile_dir>` + `Popen([browser, --user-data-dir, --app, --start-fullscreen])` |
 | `POST /api/media/play-pause` | Toggle playback | `playerctl play-pause` |
@@ -41,7 +44,7 @@
 | `POST /api/input/scroll` | Vertical scroll (`dy` in `[-10, 10]`) | `xdotool click 4/5` (X11) / `ydotool mousemove --wheel` (Wayland) |
 | `POST /api/input/key` | Press allowlisted navigation/shortcut key | `xdotool key` (X11) / `ydotool key` evdev codes (Wayland) |
 | `POST /api/input/type` | Type plain text (max 200 chars, no control chars, optional `submit`) | `xdotool type --` (X11) / `ydotool type --` (Wayland) |
-| `WS /ws/touchpad` | Live pointer `move`, `click`, `scroll`, `key`, `type` (same-origin guard) | Dispatched via `asyncio.to_thread` to `xdotool`/`ydotool` |
+| `WS /ws/touchpad` | Live pointer `move`, `click`, `scroll`, `key`, `type` (same-origin guard; requires initial `{"type":"auth","pin":"..."}` when `TV_REMOTE_PIN` is set) | Dispatched via `asyncio.to_thread` to `xdotool`/`ydotool` |
 
 ## Source of truth
 1. `backend/requirements.txt`, `frontend/package.json`, and `backend/config/apps.json`.

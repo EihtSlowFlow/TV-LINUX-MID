@@ -1,9 +1,10 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
+from app.auth import require_pin
 from app.schemas import ActionResponse
 from app.services import linux_ctrl
 
-router = APIRouter(prefix="/api/system", tags=["system"])
+router = APIRouter(prefix="/api/system", tags=["system"], dependencies=[Depends(require_pin)])
 
 
 @router.post("/standby", response_model=ActionResponse)

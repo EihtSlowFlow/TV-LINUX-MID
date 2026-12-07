@@ -178,14 +178,25 @@ En **Kubuntu (Wayland)**, `ydotool 1.0+` requiere el daemon **`ydotoold`** activ
 
 ## Seguridad en red local (LAN)
 
-- Usar únicamente en redes Wi-Fi privadas de confianza. Si `ufw` está activo:
-  ```bash
-  sudo ufw allow from 192.168.0.0/16 to any port 8000 proto tcp
-  ```
-- Todas las llamadas al SO usan `subprocess.run`/`Popen` con **`shell=False`** explícito y timeouts de `5 s`.
-- Validación Pydantic estricta (`extra="forbid"`), allowlists cerradas para `apps.json`, deltas de volumen (`±5%`, `±10%`) y teclas de navegación.
-- `WS /ws/touchpad` valida el header `Origin` (cierra con `1008` ante orígenes externos) y limita frames a `1024 B`.
-- El servicio corre **siempre sin privilegios `root`** (`systemd --user`) y no expone `stderr` ni rutas internas al cliente.
+- **Seguridad en red local (LAN):**
+  - **PIN opcional (`TV_REMOTE_PIN`):** nunca se guarda en el código ni en `apps.json`. Si no se define, la app no pide PIN.
+    ```bash
+    # Activar con systemd --user (permisos 600 para que solo tu usuario pueda leerlo)
+    printf 'TV_REMOTE_PIN=2580\n' >> ~/.config/tv-remote.env
+    chmod 600 ~/.config/tv-remote.env
+    systemctl --user restart tv-remote.service
+    ```
+    *(Al abrir desde el celular aparecerá la pantalla de PIN —soporta teclado numérico `123` o alfanumérico `ABC`—, se guarda en el navegador y aparece un ícono de candado arriba para bloquear cuando quieras. Para desactivarlo, borrá la línea `TV_REMOTE_PIN=...` de `~/.config/tv-remote.env` y reiniciá el servicio).*
+    - En ejecución manual: `TV_REMOTE_PIN=2580 .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000`.
+    - Comparación en tiempo constante (`secrets.compare_digest`), bloqueo temporal tras `5` intentos fallidos cada `60 s` por IP (`429`) y handshake `{"type": "auth", "pin": "..."}` en `WS /ws/touchpad` (el PIN nunca viaja en la URL ni queda en logs).
+  - Usar únicamente en redes Wi-Fi privadas de confianza. Si `ufw` está activo:
+    ```bash
+    sudo ufw allow from 192.168.0.0/16 to any port 8000 proto tcp
+    ```
+  - Todas las llamadas al SO usan `subprocess.run`/`Popen` con **`shell=False`** explícito y timeouts de `5 s`.
+  - Validación Pydantic estricta (`extra="forbid"`), allowlists cerradas para `apps.json`, deltas de volumen (`±5%`, `±10%`) y teclas de navegación.
+  - `WS /ws/touchpad` valida el header `Origin` (cierra con `1008` ante orígenes externos) y limita frames a `1024 B`.
+  - El servicio corre **siempre sin privilegios `root`** (`systemd --user`) y no expone `stderr` ni rutas internas al cliente.
 
 ---
 
@@ -227,6 +238,32 @@ journalctl --user -u tv-remote.service -f
 - **`Invalid HTTP request received` en logs:** el celular abrió `https://` en vez de `http://`.
 - **La página vieja sigue cargando tras actualizar:** recargá dos veces en el celular para que el Service Worker (`autoUpdate`) active el nuevo bundle.
 - **No aparece `playerctl` o no responde Play/Pausa:** verificá que esté instalado (`sudo apt install -y playerctl`) y que haya un video/audio reproduciéndose.
+
+---
+
+## Desinstalar / quitar el servicio
+
+Si solo usaste una notebook para pruebas y querés quitar **Linux TV Remote** limpiamente:
+
+```bash
+# 1. Detener y deshabilitar el servicio de usuario
+systemctl --user disable --now tv-remote.service
+rm -f ~/.config/systemd/user/tv-remote.service
+systemctl --user daemon-reload
+systemctl --user reset-failed 2>/dev/null || true
+
+# 2. (Opcional) Borrar variables de entorno locales y perfil dedicado de Chrome
+rm -f ~/.config/tv-remote.env
+rm -rf ~/.tv-profile
+
+# 3. (Opcional) Borrar el repositorio clonado (incluye backend/.venv y node_modules)
+rm -rf ~/linux-tv-remote
+```
+
+Si además configuraste alguno de estos extras en esa notebook:
+- **Regla de firewall UFW:** `sudo ufw delete allow from 192.168.0.0/16 to any port 8000 proto tcp`
+- **Drop-in de tapa cerrada:** `sudo rm -f /etc/systemd/logind.conf.d/tv-remote-lid.conf` (y reiniciar el equipo).
+- **Paquetes de prueba (opcional):** `sudo apt remove --purge -y playerctl ydotool xdotool && sudo apt autoremove -y` *(dejá `avahi-daemon` y `pulseaudio-utils`, ya que los usa el sistema de escritorio)*.
 
 ---
 

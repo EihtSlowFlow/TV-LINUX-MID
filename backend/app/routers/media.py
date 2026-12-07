@@ -1,9 +1,10 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
+from app.auth import require_pin
 from app.schemas import ActionResponse, VolumeRequest, VolumeResponse
 from app.services import linux_ctrl
 
-router = APIRouter(prefix="/api/media", tags=["media"])
+router = APIRouter(prefix="/api/media", tags=["media"], dependencies=[Depends(require_pin)])
 
 
 @router.post("/play-pause", response_model=ActionResponse)

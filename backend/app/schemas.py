@@ -102,6 +102,17 @@ class HealthResponse(BaseModel):
     status: Literal["ok"] = "ok"
 
 
+class AuthStatusResponse(BaseModel):
+    status: Literal["ok"] = "ok"
+    pin_required: bool
+
+
+class PinVerifyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    pin: str = Field(min_length=1, max_length=64)
+
+
 class AppsListResponse(BaseModel):
     status: Literal["ok"] = "ok"
     apps: list[AppEntry]
@@ -183,6 +194,10 @@ class TextTypeRequest(BaseModel):
         return validate_input_text(value)
 
 
+class WsAuthMessage(PinVerifyRequest):
+    type: Literal["auth"]
+
+
 class WsMoveMessage(MouseMoveRequest):
     type: Literal["move"]
 
@@ -204,7 +219,14 @@ class WsTypeMessage(TextTypeRequest):
 
 
 TouchpadMessage = Annotated[
-    Union[WsMoveMessage, WsClickMessage, WsScrollMessage, WsKeyMessage, WsTypeMessage],
+    Union[
+        WsAuthMessage,
+        WsMoveMessage,
+        WsClickMessage,
+        WsScrollMessage,
+        WsKeyMessage,
+        WsTypeMessage,
+    ],
     Field(discriminator="type"),
 ]
 

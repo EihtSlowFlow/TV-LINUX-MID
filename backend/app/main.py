@@ -1,13 +1,14 @@
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.routing import Match, Mount
 from starlette.types import Scope
 
+from app.auth import PinRateLimitError, get_client_ip, is_pin_required, verify_pin_candidate
 from app.routers import apps, input as input_router, media, system
-from app.schemas import HealthResponse
+from app.schemas import AuthStatusResponse, HealthResponse, PinVerifyRequest
 from app.services.linux_ctrl import (
     CommandExecutionError,
     CommandNotFoundError,
@@ -47,6 +48,21 @@ def create_app(frontend_dist_dir: Path | None = None) -> FastAPI:
 
     @application.get("/api/health", response_model=HealthResponse, tags=["health"])
     def health() -> HealthResponse:
+        return HealthResponse()
+
+    @application.get("/api/auth/status", response_model=AuthStatusResponse, tags=["auth"])
+    def auth_status() -> AuthStatusResponse:
+        return AuthStatusResponse(pin_required=is_pin_required())
+
+    @application.post("/api/auth/verify", response_model=HealthResponse, tags=["auth"])
+    def verify_pin(payload: PinVerifyRequest, request: Request) -> HealthResponse:
+        client_ip = get_client_ip(request.client)
+        try:
+            valid = verify_pin_candidate(payload.pin, client_ip)
+        except PinRateLimitError as exc:
+            raise HTTPException(status_code=429, detail="Too many PIN attempts") from exc
+        if not valid:
+            raise HTTPException(status_code=401, detail="Invalid PIN")
         return HealthResponse()
 
     application.include_router(apps.router)

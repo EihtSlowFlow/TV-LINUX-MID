@@ -1,6 +1,34 @@
 const DEFAULT_TIMEOUT_MS = 5000;
 const HEALTH_TIMEOUT_MS = 3000;
 const UNREACHABLE_STATUSES = new Set([502, 503, 504]);
+const PIN_STORAGE_KEY = 'tv_remote_pin';
+
+export const WS_CLOSE_UNAUTHORIZED = 4401;
+export const WS_CLOSE_RATE_LIMITED = 4429;
+
+export function getStoredPin() {
+  try {
+    return window.localStorage.getItem(PIN_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setStoredPin(pin) {
+  try {
+    window.localStorage.setItem(PIN_STORAGE_KEY, pin);
+  } catch {
+    // Ignore storage failures in restricted browser modes
+  }
+}
+
+export function clearStoredPin() {
+  try {
+    window.localStorage.removeItem(PIN_STORAGE_KEY);
+  } catch {
+    // Ignore storage failures in restricted browser modes
+  }
+}
 
 export class ApiError extends Error {
   constructor(message, { status = null, detail = null, isNetworkError = false } = {}) {
@@ -12,14 +40,28 @@ export class ApiError extends Error {
   }
 }
 
-async function request(endpoint, { method = 'GET', body = null, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+async function request(
+  endpoint,
+  { method = 'GET', body = null, timeoutMs = DEFAULT_TIMEOUT_MS, includePin = true } = {},
+) {
   const controller = new AbortController();
   const timerId = window.setTimeout(() => controller.abort(), timeoutMs);
+
+  const headers = {};
+  if (body !== null) {
+    headers['Content-Type'] = 'application/json';
+  }
+  if (includePin) {
+    const storedPin = getStoredPin();
+    if (storedPin) {
+      headers['X-TV-Pin'] = storedPin;
+    }
+  }
 
   try {
     const response = await fetch(`/api${endpoint}`, {
       method,
-      headers: body !== null ? { 'Content-Type': 'application/json' } : undefined,
+      headers: Object.keys(headers).length > 0 ? headers : undefined,
       body: body !== null ? JSON.stringify(body) : undefined,
       cache: 'no-store',
       signal: controller.signal,
@@ -75,7 +117,19 @@ export function postAction(endpoint, body = null) {
 }
 
 export function checkHealth() {
-  return request('/health', { timeoutMs: HEALTH_TIMEOUT_MS });
+  return request('/health', { timeoutMs: HEALTH_TIMEOUT_MS, includePin: false });
+}
+
+export function fetchAuthStatus() {
+  return request('/auth/status', { timeoutMs: HEALTH_TIMEOUT_MS, includePin: false });
+}
+
+export function verifyPin(pin) {
+  return request('/auth/verify', {
+    method: 'POST',
+    body: { pin },
+    includePin: false,
+  });
 }
 
 export async function fetchApps() {

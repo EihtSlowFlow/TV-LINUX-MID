@@ -8,7 +8,7 @@ Wants=graphical-session.target network-online.target
 Type=simple
 WorkingDirectory=%h/linux-tv-remote/backend
 Environment=PYTHONUNBUFFERED=1
-# Optional per-host overrides (e.g. DISPLAY=:0 or YDOTOOL_SOCKET=/tmp/.ydotool_socket)
+# Optional per-host overrides (e.g. DISPLAY=:0, YDOTOOL_SOCKET=/tmp/.ydotool_socket, TV_REMOTE_PIN=1234)
 EnvironmentFile=-%h/.config/tv-remote.env
 PassEnvironment=DISPLAY WAYLAND_DISPLAY XDG_SESSION_TYPE XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS PULSE_SERVER YDOTOOL_SOCKET
 ExecStart=%h/linux-tv-remote/backend/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
