@@ -12,7 +12,7 @@
 | **Proyecto** | `linux-tv-remote` |
 | **Fase / Issue** | `Fase 3B — PIN opcional de LAN (TV_REMOTE_PIN) y guía de desinstalación` |
 | **Rama** | `main` |
-| **Último commit** | `9676e43 — feat: add systemd user service and idempotent installer script for deployment` (cambios de Fase 3B sin commitear en el working tree) |
+| **Último commit** | `ef46054 — feat: add optional LAN PIN authentication with rate limiting and secure frontend unlocking modal` |
 | **Fecha de cierre** | `2026-12-06 20:56` |
 | **Autor / Agente** | `Antigravity` |
 | **Estado global** | `🟢 Completada` |
@@ -81,10 +81,11 @@ Referencia: solicitud del usuario + skill `lan-security`.
 |---|---|---|
 | Build frontend PWA | `cd frontend && npm run build` | ✅ `440ms` (`9` entradas precacheadas, `316.78 KiB`) |
 | Tests backend (`pytest`) | `cd backend && .venv/bin/pytest -q` | ✅ `136 passed, 1 warning in 1.54s` (+19 tests) |
-| Prueba real en Kubuntu con `TV_REMOTE_PIN` | Celular en LAN + `PinModal` + `WS /ws/touchpad` + candado | ⏳ Pendiente de prueba manual del usuario |
+| Prueba real en Kubuntu con `TV_REMOTE_PIN` y `tv-remote.service` | Celular en LAN + `PinModal` + `WS /ws/touchpad` + `systemd --user` | ✅ Confirmado por el usuario (funcionó todo; nota: verificar que la clave sea `TV_REMOTE_PIN` sin typos en `~/.config/tv-remote.env`) |
 
 **Sin verificar:**
-- Flujo interactivo real de `PinModal` desde el celular (teclado `123/ABC`, guardado en `localStorage`, bloqueo con candado y desbloqueo de `WS /ws/touchpad`) y prueba de `./deploy/install.sh` + desinstalación en la notebook Kubuntu.
+- Instalación y ejecución en la notebook definitiva con **Linux Mint XFCE (X11)** (`xdotool`, `xset dpms` y auto-arranque tras reinicio + tapa cerrada).
+- Desinstalación en la notebook de pruebas Kubuntu (comandos documentados en `README.md`).
 
 ---
 
@@ -115,7 +116,7 @@ Referencia: solicitud del usuario + skill `lan-security`.
 | `2026-12-06` | `Antigravity` | Incremento 1: enfoque sin reinicio, `active_app_id` y `Reposo TV`/`Despertar` DPMS (82/82) | `1a58dd7` |
 | `2026-12-06` | `Antigravity` | Incremento 2: touchpad/teclado/D-pad `WS /ws/touchpad` (117/117) | `84487c9` |
 | `2026-12-06` | `Antigravity` | Fase 3: `tv-remote.service`, `install.sh` y `README.md` | `9676e43` |
-| `2026-12-06` | `Antigravity` | Fase 3B: PIN opcional `TV_REMOTE_PIN` (HTTP + WS + rate limit + `PinModal`) y guía de desinstalación (136/136) | Sin commit (`HEAD: 9676e43`) |
+| `2026-12-06` | `Antigravity` | Fase 3B: PIN opcional `TV_REMOTE_PIN` (HTTP + WS + rate limit + `PinModal`) y guía de desinstalación (136/136 + probado en Kubuntu) | `ef46054` |
 
 ---
 
