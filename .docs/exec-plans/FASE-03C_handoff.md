@@ -12,7 +12,7 @@
 | **Proyecto** | `linux-tv-remote` |
 | **Fase / Issue** | `Fase 3C — Fix de autoarranque en Linux Mint XFCE (LightDM/X11) y diagnóstico --check` |
 | **Rama** | `main` |
-| **Último commit** | `d1b725e — docs: update execution plan handoff for Phase 3B completion and verification` (nota: `d1b725e` aún local, `origin/main` en `ef46054`; cambios de Fase 3C sin commitear) |
+| **Último commit** | `574b1a6 — fix: resolve linux mint xfce autostart issues and add diagnostic check command` (endurecimiento adicional de detección de `DISPLAY=` en `tv-remote.env` sin commitear) |
 | **Fecha de cierre** | `2026-12-07 19:29` |
 | **Autor / Agente** | `Antigravity` |
 | **Estado global** | `🟡 Pendiente de verificación en notebook Linux Mint XFCE` |
@@ -73,9 +73,12 @@ Referencia: reporte de autoarranque en Linux Mint XFCE + skill `systemd-deployme
 | Tests backend (`pytest`) | `cd backend && .venv/bin/pytest -q` | ✅ `136 passed, 1 warning in 1.59s` |
 | Reinicio real en Linux Mint XFCE | `reboot` + `./deploy/install.sh --check` + prueba desde celular | ⏳ Pendiente en la notebook real |
 
+**Causa raíz adicional detectada en vivo en Linux Mint XFCE (2026-12-07 20:36):**
+- En la notebook (`Shell env`: `DISPLAY=:0.0`, `xdotool getmouselocation` OK), `tv-remote.service` mostraba `proc DISPLAY: 1.0` (`Failed creating new xdo instance` en `xdotool` y Chrome fallando en silencio), porque `EnvironmentFile=-%h/.config/tv-remote.env` sobrescribe las variables importadas por `start-session.sh` si contiene un `DISPLAY=` hardcodeado/malformado.
+- Se endurecieron `deploy/install.sh` (`sanitize_stale_display_overrides()` comenta automáticamente líneas `DISPLAY=`/`WAYLAND_DISPLAY=`/`XAUTHORITY=` malformadas o distintas a la sesión activa en `~/.config/tv-remote.env`, conservando `TV_REMOTE_PIN` y permisos `0600`, y `--check` advierte al instante), `deploy/start-session.sh` (advierte tras `restart` si `DISPLAY`/`WAYLAND_DISPLAY` sigue sin coincidir), `deploy/tv-remote.service` y `README.md`.
+
 **Sin verificar:**
-- Síntoma exacto previo en la notebook Linux Mint XFCE (el usuario solo indicó la distro aún sin pegar logs); si tras aplicar el fix persistiera algún fallo (ej. Wi-Fi o LightDM auto-login), `./deploy/install.sh --check` lo expondrá en un solo comando.
-- Comportamiento en vivo de `start-session.sh` en arranque en frío bajo LightDM/XFCE y de `xset dpms` / `xdotool`.
+- Confirmación del usuario tras quitar `DISPLAY=` de `~/.config/tv-remote.env` y reiniciar la notebook Linux Mint XFCE.
 
 ---
 

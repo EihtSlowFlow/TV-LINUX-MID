@@ -245,7 +245,7 @@ systemctl --user restart tv-remote.service
 journalctl --user -u tv-remote.service -f
 ```
 
-- **Fallan botones al reiniciar en Linux Mint XFCE (`DISPLAY` o `XAUTHORITY` vacíos):** volvé a correr `./deploy/install.sh --skip-apt --skip-build` para instalar `~/.config/autostart/tv-remote.desktop` y verificá con `./deploy/install.sh --check` que `proc DISPLAY` y `proc XAUTHORITY` tengan valor. Como respaldo manual, podés agregar `DISPLAY=:0` en `~/.config/tv-remote.env`.
+- **Fallan botones al reiniciar en Linux Mint XFCE (`Failed creating new xdo instance`, `DISPLAY` o `XAUTHORITY` incorrectos):** volvé a correr `./deploy/install.sh --skip-apt --skip-build` para instalar `~/.config/autostart/tv-remote.desktop` y verificá con `./deploy/install.sh --check` que `proc DISPLAY` coincida con `Shell env` (ej. `:0.0`). **Evitá escribir `DISPLAY=` a mano en `~/.config/tv-remote.env`**, porque `EnvironmentFile=` sobrescribe el valor dinámico que importa `start-session.sh` (si lo habías puesto, quitá esa línea con `sed -i '/^DISPLAY=/d' ~/.config/tv-remote.env && ./deploy/start-session.sh`).
 - **`Invalid HTTP request received` en logs:** el celular abrió `https://` en vez de `http://`.
 - **La página vieja sigue cargando tras actualizar:** recargá dos veces en el celular para que el Service Worker (`autoUpdate`) active el nuevo bundle.
 - **No aparece `playerctl` o no responde Play/Pausa:** verificá que esté instalado (`sudo apt install -y playerctl`) y que haya un video/audio reproduciéndose.

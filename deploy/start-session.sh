@@ -95,5 +95,28 @@ fi
 
 if [[ "${needs_restart}" -eq 1 ]]; then
   systemctl --user restart "${SERVICE_NAME}"
+
+  # Warn if EnvironmentFile= (~/.config/tv-remote.env) overrode DISPLAY/WAYLAND_DISPLAY
+  new_pid="$(systemctl --user show -p MainPID --value "${SERVICE_NAME}" 2>/dev/null || printf '0')"
+  if [[ "${new_pid}" =~ ^[1-9][0-9]*$ && -r "/proc/${new_pid}/environ" ]] && command -v python3 >/dev/null 2>&1; then
+    python3 - "${new_pid}" <<'PY' || true
+import os, pathlib, sys
+raw = pathlib.Path(f"/proc/{sys.argv[1]}/environ").read_bytes()
+proc_env = {}
+for item in raw.split(b"\0"):
+    if b"=" in item:
+        k, v = item.split(b"=", 1)
+        proc_env[k.decode("utf-8", "replace")] = v.decode("utf-8", "replace")
+for key in ("DISPLAY", "WAYLAND_DISPLAY"):
+    expected = os.environ.get(key, "")
+    actual = proc_env.get(key, "")
+    if expected and actual != expected:
+        print(
+            f"[WARN] {key} in tv-remote.service is {actual!r}, expected {expected!r}. "
+            f"Check ~/.config/tv-remote.env for a hardcoded {key}= override.",
+            file=sys.stderr,
+        )
+PY
+  fi
 fi
 

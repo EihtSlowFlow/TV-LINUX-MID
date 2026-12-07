@@ -9,7 +9,8 @@ StartLimitIntervalSec=0
 Type=simple
 WorkingDirectory=%h/linux-tv-remote/backend
 Environment=PYTHONUNBUFFERED=1
-# Optional per-host overrides (e.g. DISPLAY=:0, YDOTOOL_SOCKET=/tmp/.ydotool_socket, TV_REMOTE_PIN=1234)
+# Optional per-host overrides (e.g. TV_REMOTE_PIN=1234, YDOTOOL_SOCKET=/tmp/.ydotool_socket)
+# Avoid hardcoding DISPLAY/XAUTHORITY here; start-session.sh syncs them dynamically on login
 EnvironmentFile=-%h/.config/tv-remote.env
 PassEnvironment=DISPLAY WAYLAND_DISPLAY XAUTHORITY XDG_SESSION_TYPE XDG_CURRENT_DESKTOP XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS PULSE_SERVER YDOTOOL_SOCKET
 ExecStart=%h/linux-tv-remote/backend/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000

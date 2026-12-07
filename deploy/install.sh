@@ -296,11 +296,60 @@ PY
   log_info "Installed XDG autostart hook: ${INSTALLED_AUTOSTART}"
 }
 
+sanitize_stale_display_overrides() {
+  [[ -f "${ENV_FILE}" && -w "${ENV_FILE}" ]] || return 0
+  # Only prune hardcoded display overrides when running inside a live desktop session
+  [[ -n "${DISPLAY:-}" || -n "${WAYLAND_DISPLAY:-}" ]] || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+
+  python3 - "${ENV_FILE}" <<'PY'
+import os, pathlib, re, sys
+
+env_path = pathlib.Path(sys.argv[1])
+original = env_path.read_text(encoding="utf-8")
+pattern = re.compile(r"^(\s*)(DISPLAY|WAYLAND_DISPLAY|XAUTHORITY)\s*=\s*(.*)$")
+
+updated_lines = []
+changed = []
+for line in original.splitlines(keepends=True):
+    stripped = line.rstrip("\r\n")
+    newline = line[len(stripped):]
+    match = pattern.match(stripped)
+    if match:
+        key = match.group(2)
+        raw_val = match.group(3).strip().strip('"').strip("'")
+        live_val = os.environ.get(key, "")
+        malformed = key == "DISPLAY" and raw_val != "" and ":" not in raw_val
+        stale = bool(live_val) and raw_val != live_val
+        if malformed or stale:
+            updated_lines.append(
+                f"# {stripped}  # auto-disabled by install.sh (synced by start-session.sh){newline}"
+            )
+            changed.append(f"{key}={raw_val!r}")
+            continue
+    updated_lines.append(line)
+
+if changed:
+    mode = env_path.stat().st_mode & 0o777
+    tmp_path = env_path.with_name(env_path.name + ".tmp")
+    fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.writelines(updated_lines)
+    os.replace(tmp_path, env_path)
+    print(
+        f"[WARN] Commented out stale display override(s) in {env_path}: {', '.join(changed)}",
+        file=sys.stderr,
+    )
+PY
+}
+
 install_user_service() {
   if [[ ! -f "${UNIT_TEMPLATE}" ]]; then
     log_error "Service template not found: ${UNIT_TEMPLATE}"
     exit 1
   fi
+
+  sanitize_stale_display_overrides
 
   local unit_repo_dir="${REPO_DIR}"
   if [[ "${REPO_DIR}" == "${HOME}" ]]; then
@@ -431,7 +480,7 @@ run_diagnostics() {
 
   if [[ -d /etc/lightdm ]]; then
     local autologin
-    autologin="$(grep -RhsE '^\s*autologin-user\s*=' /etc/lightdm/lightdm.conf /etc/lightdm/lightdm.conf.d/*.conf 2>/dev/null | head -n 1 || true)"
+    autologin="$(grep -RhsE '^\s*autologin-user\s*=' /etc/lightdm 2>/dev/null | head -n 1 || true)"
     printf '  LightDM login:   %s\n' "${autologin:-no autologin-user= found in readable config}"
   fi
 
@@ -444,9 +493,17 @@ run_diagnostics() {
     printf '  enabled:         %s\n' "${enabled:-unknown}"
     printf '  active:          %s (MainPID=%s)\n' "${active:-unknown}" "${main_pid}"
 
+    if [[ -r "${ENV_FILE}" ]]; then
+      local overridden_keys
+      overridden_keys="$(grep -oE '^[[:space:]]*(DISPLAY|WAYLAND_DISPLAY|XAUTHORITY)[[:space:]]*=' "${ENV_FILE}" 2>/dev/null | tr '\n' ' ' || true)"
+      if [[ -n "${overridden_keys}" ]]; then
+        printf '  [WARN] %s overrides: %s(this replaces live session values synced by start-session.sh!)\n' "${ENV_FILE}" "${overridden_keys}"
+      fi
+    fi
+
     if [[ "${main_pid}" =~ ^[1-9][0-9]*$ && -r "/proc/${main_pid}/environ" ]] && command -v python3 >/dev/null 2>&1; then
       python3 - "${main_pid}" <<'PY'
-import pathlib, sys
+import os, pathlib, sys
 raw = pathlib.Path(f"/proc/{sys.argv[1]}/environ").read_bytes()
 env = {}
 for item in raw.split(b"\0"):
@@ -456,8 +513,14 @@ for item in raw.split(b"\0"):
 for key in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_SESSION_TYPE", "YDOTOOL_SOCKET"):
     print(f"  proc {key + ':':<18} {env.get(key, '<unset>')}")
 print(f"  proc {'TV_REMOTE_PIN:':<18} {'<set>' if env.get('TV_REMOTE_PIN', '').strip() else '<unset>'}")
-if not (env.get("DISPLAY") or env.get("WAYLAND_DISPLAY")):
+proc_disp = env.get("DISPLAY", "")
+shell_disp = os.environ.get("DISPLAY", "")
+if not (proc_disp or env.get("WAYLAND_DISPLAY")):
     print("  [WARN] Service has neither DISPLAY nor WAYLAND_DISPLAY; run ./deploy/start-session.sh")
+elif proc_disp and ":" not in proc_disp:
+    print(f"  [WARN] proc DISPLAY ({proc_disp!r}) looks malformed (missing ':'); remove DISPLAY= from ~/.config/tv-remote.env")
+elif shell_disp and proc_disp and proc_disp != shell_disp:
+    print(f"  [WARN] proc DISPLAY ({proc_disp!r}) != shell DISPLAY ({shell_disp!r}); check ~/.config/tv-remote.env or run ./deploy/start-session.sh")
 PY
     fi
 
