@@ -16,7 +16,7 @@
 - `backend/tests/`: Automated `pytest` suite with mocked `subprocess` calls.
 - `frontend/src/api/client.js`: Centralized `fetch` client targeting `/api/*`.
 - `frontend/src/components/`: Mobile-first remote UI (`AppGrid.jsx`, `MediaControls.jsx`, `PowerBar.jsx`, `TouchpadPanel.jsx`, `PinModal.jsx`).
-- `deploy/`: `tv-remote.service` (`systemd --user`) and `install.sh`.
+- `deploy/`: `tv-remote.service` (`systemd --user`), `start-session.sh` (XDG autostart session env sync), and `install.sh` (with `--check` diagnostics).
 
 ## Runtime modes
 - **Development:** Vite dev server runs on `:5173` and proxies `/api/*` and `/ws/*` to FastAPI on `:8000`.

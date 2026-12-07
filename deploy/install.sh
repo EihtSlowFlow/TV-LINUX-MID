@@ -10,13 +10,19 @@ BACKEND_DIR="${REPO_DIR}/backend"
 FRONTEND_DIR="${REPO_DIR}/frontend"
 VENV_DIR="${BACKEND_DIR}/.venv"
 UNIT_TEMPLATE="${SCRIPT_DIR}/tv-remote.service"
-USER_SYSTEMD_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user"
+SESSION_SCRIPT="${SCRIPT_DIR}/start-session.sh"
+CONFIG_BASE="${XDG_CONFIG_HOME:-${HOME}/.config}"
+USER_SYSTEMD_DIR="${CONFIG_BASE}/systemd/user"
 INSTALLED_UNIT="${USER_SYSTEMD_DIR}/tv-remote.service"
+AUTOSTART_DIR="${CONFIG_BASE}/autostart"
+INSTALLED_AUTOSTART="${AUTOSTART_DIR}/tv-remote.desktop"
+ENV_FILE="${HOME}/.config/tv-remote.env"
 SERVICE_NAME="tv-remote.service"
 
 SKIP_APT=0
 SKIP_BUILD=0
 CONFIGURE_UFW=0
+CHECK_ONLY=0
 
 usage() {
   cat <<'EOF'
@@ -29,6 +35,7 @@ Options:
   --skip-apt       Skip system package installation and avahi-daemon setup
   --skip-build     Skip frontend npm install and production build
   --configure-ufw  Allow TCP port 8000 from private LAN (192.168.0.0/16) if ufw is active
+  --check          Run read-only autostart, environment, and endpoint diagnostics
   -h, --help       Show this help message
 EOF
 }
@@ -56,6 +63,9 @@ parse_args() {
         ;;
       --configure-ufw)
         CONFIGURE_UFW=1
+        ;;
+      --check)
+        CHECK_ONLY=1
         ;;
       -h|--help)
         usage
@@ -243,6 +253,49 @@ configure_ufw_lan() {
   fi
 }
 
+install_autostart_entry() {
+  if [[ ! -f "${SESSION_SCRIPT}" ]]; then
+    log_warn "Session sync helper not found (${SESSION_SCRIPT}); skipping XDG autostart entry."
+    return 0
+  fi
+
+  chmod +x "${SESSION_SCRIPT}"
+  mkdir -p "${AUTOSTART_DIR}"
+
+  local tmp_desktop
+  tmp_desktop="$(mktemp "${AUTOSTART_DIR}/tv-remote.desktop.tmp.XXXXXX")"
+  python3 - "${SESSION_SCRIPT}" "${tmp_desktop}" <<'PY'
+import pathlib, sys
+
+script_path = sys.argv[1]
+escaped_exec = (
+    script_path.replace("\\", "\\\\")
+    .replace('"', '\\"')
+    .replace("$", "\\$")
+    .replace("`", "\\`")
+)
+exec_value = f'"{escaped_exec}"' if any(ch.isspace() for ch in script_path) else escaped_exec
+content = (
+    "[Desktop Entry]\n"
+    "Type=Application\n"
+    "Version=1.0\n"
+    "Name=Linux TV Remote Session Sync\n"
+    "Comment=Import desktop display and audio environment for tv-remote.service\n"
+    f"TryExec={script_path}\n"
+    f"Exec={exec_value}\n"
+    "Terminal=false\n"
+    "NoDisplay=true\n"
+    "Hidden=false\n"
+    "X-GNOME-Autostart-enabled=true\n"
+    "X-KDE-autostart-phase=2\n"
+)
+pathlib.Path(sys.argv[2]).write_text(content, encoding="utf-8")
+PY
+  chmod 0644 "${tmp_desktop}"
+  mv -f "${tmp_desktop}" "${INSTALLED_AUTOSTART}"
+  log_info "Installed XDG autostart hook: ${INSTALLED_AUTOSTART}"
+}
+
 install_user_service() {
   if [[ ! -f "${UNIT_TEMPLATE}" ]]; then
     log_error "Service template not found: ${UNIT_TEMPLATE}"
@@ -262,13 +315,25 @@ install_user_service() {
   tmp_unit="$(mktemp "${USER_SYSTEMD_DIR}/${SERVICE_NAME}.tmp.XXXXXX")"
   python3 - "${UNIT_TEMPLATE}" "${unit_repo_dir}" "${tmp_unit}" <<'PY'
 import pathlib, sys
+
 template = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
-rendered = template.replace("%h/linux-tv-remote", sys.argv[2])
-pathlib.Path(sys.argv[3]).write_text(rendered, encoding="utf-8")
+unit_repo = sys.argv[2]
+lines = []
+for line in template.splitlines():
+    if line.startswith("ExecStart=") and any(ch.isspace() for ch in unit_repo):
+        prefix = "%h/linux-tv-remote/backend/.venv/bin/uvicorn"
+        quoted = f'"{unit_repo}/backend/.venv/bin/uvicorn"'
+        line = line.replace(prefix, quoted, 1)
+    else:
+        line = line.replace("%h/linux-tv-remote", unit_repo)
+    lines.append(line)
+pathlib.Path(sys.argv[3]).write_text("\n".join(lines) + "\n", encoding="utf-8")
 PY
   chmod 0644 "${tmp_unit}"
   mv -f "${tmp_unit}" "${INSTALLED_UNIT}"
   log_info "Installed user unit: ${INSTALLED_UNIT}"
+
+  install_autostart_entry
 
   if ! command -v systemctl >/dev/null 2>&1; then
     log_warn "systemctl not found; start the backend manually with uvicorn."
@@ -283,20 +348,140 @@ PY
   fi
 
   # Forward available desktop session variables to systemd --user before restarting
+  if [[ -n "${DISPLAY:-}" && -z "${XAUTHORITY:-}" && -r "${HOME}/.Xauthority" ]]; then
+    export XAUTHORITY="${HOME}/.Xauthority"
+  fi
   local vars_to_import=()
   local var_name
-  for var_name in DISPLAY WAYLAND_DISPLAY XDG_SESSION_TYPE PULSE_SERVER YDOTOOL_SOCKET; do
+  for var_name in \
+    DISPLAY \
+    WAYLAND_DISPLAY \
+    XAUTHORITY \
+    XDG_SESSION_TYPE \
+    XDG_CURRENT_DESKTOP \
+    DBUS_SESSION_BUS_ADDRESS \
+    PULSE_SERVER \
+    YDOTOOL_SOCKET; do
     if [[ -n "${!var_name:-}" ]]; then
       vars_to_import+=("${var_name}")
     fi
   done
   if [[ ${#vars_to_import[@]} -gt 0 ]]; then
     systemctl --user import-environment "${vars_to_import[@]}" || true
+    if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+      dbus-update-activation-environment --systemd "${vars_to_import[@]}" >/dev/null 2>&1 || true
+    fi
   fi
 
   systemctl --user enable "${SERVICE_NAME}"
   systemctl --user restart "${SERVICE_NAME}"
-  log_info "Enabled and started ${SERVICE_NAME}."
+
+  local attempt
+  for attempt in 1 2 3; do
+    if systemctl --user is-active --quiet "${SERVICE_NAME}"; then
+      log_info "Enabled and started ${SERVICE_NAME}."
+      return 0
+    fi
+    sleep 1
+  done
+
+  log_warn "${SERVICE_NAME} is not active after restart. Recent logs:"
+  journalctl --user -u "${SERVICE_NAME}" --no-pager -n 15 >&2 || true
+}
+
+run_diagnostics() {
+  local pretty_os="unknown"
+  if [[ -r /etc/os-release ]]; then
+    pretty_os="$(awk -F= '/^PRETTY_NAME=/ {gsub(/"/, "", $2); print $2; exit}' /etc/os-release)"
+  fi
+
+  printf '========================================\n'
+  printf ' Linux TV Remote diagnostics (--check)\n'
+  printf '========================================\n'
+  printf 'OS:               %s\n' "${pretty_os}"
+  printf 'Desktop:          %s\n' "${XDG_CURRENT_DESKTOP:-unset}"
+  printf 'Session detected: %s\n' "$(detect_session_type)"
+  printf 'Shell env:        DISPLAY=%s WAYLAND_DISPLAY=%s XAUTHORITY=%s XDG_SESSION_TYPE=%s\n' \
+    "${DISPLAY:-<unset>}" "${WAYLAND_DISPLAY:-<unset>}" "${XAUTHORITY:-<unset>}" "${XDG_SESSION_TYPE:-<unset>}"
+  printf 'Repo path:        %s\n' "${REPO_DIR}"
+  printf 'Venv uvicorn:     %s\n' "$(test -x "${VENV_DIR}/bin/uvicorn" && echo 'OK' || echo 'MISSING')"
+  printf 'apps.json:        %s\n' "$(test -f "${BACKEND_DIR}/config/apps.json" && echo 'OK' || echo 'MISSING')"
+  printf 'frontend/dist:    %s\n' "$(test -f "${FRONTEND_DIR}/dist/index.html" && echo 'OK' || echo 'MISSING')"
+  printf 'User unit file:   %s\n' "$(test -f "${INSTALLED_UNIT}" && echo "${INSTALLED_UNIT} (OK)" || echo 'MISSING')"
+  printf 'Autostart hook:   %s\n' "$(test -f "${INSTALLED_AUTOSTART}" && echo "${INSTALLED_AUTOSTART} (OK)" || echo 'MISSING')"
+  printf 'Session script:   %s\n' "$(test -x "${SESSION_SCRIPT}" && echo 'OK' || echo 'MISSING/NOT EXECUTABLE')"
+  printf 'Env override:     %s\n' "$(test -f "${ENV_FILE}" && echo "${ENV_FILE} (present)" || echo 'none')"
+
+  printf '\nSystem binaries:\n'
+  local bin
+  for bin in google-chrome chromium chromium-browser brave-browser playerctl pactl pgrep pkill xdotool xset ydotool kscreen-doctor; do
+    if command -v "${bin}" >/dev/null 2>&1; then
+      printf '  %-16s %s\n' "${bin}" "$(command -v "${bin}")"
+    else
+      printf '  %-16s missing\n' "${bin}"
+    fi
+  done
+
+  printf '\nNetwork / mDNS:\n'
+  printf '  hostname:        %s (.local -> http://%s.local:8000)\n' "$(hostname 2>/dev/null || echo unknown)" "$(hostname 2>/dev/null | tr '[:upper:]' '[:lower:]')"
+  printf '  LAN IPs:         %s\n' "$(hostname -I 2>/dev/null || echo '<none>')"
+  if command -v systemctl >/dev/null 2>&1; then
+    printf '  avahi-daemon:    %s\n' "$(systemctl is-active avahi-daemon 2>/dev/null || echo unknown)"
+  fi
+
+  if [[ -d /etc/lightdm ]]; then
+    local autologin
+    autologin="$(grep -RhsE '^\s*autologin-user\s*=' /etc/lightdm/lightdm.conf /etc/lightdm/lightdm.conf.d/*.conf 2>/dev/null | head -n 1 || true)"
+    printf '  LightDM login:   %s\n' "${autologin:-no autologin-user= found in readable config}"
+  fi
+
+  printf '\nsystemd --user (%s):\n' "${SERVICE_NAME}"
+  if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+    local enabled active main_pid
+    enabled="$(systemctl --user is-enabled "${SERVICE_NAME}" 2>/dev/null || true)"
+    active="$(systemctl --user is-active "${SERVICE_NAME}" 2>/dev/null || true)"
+    main_pid="$(systemctl --user show -p MainPID --value "${SERVICE_NAME}" 2>/dev/null || printf '0')"
+    printf '  enabled:         %s\n' "${enabled:-unknown}"
+    printf '  active:          %s (MainPID=%s)\n' "${active:-unknown}" "${main_pid}"
+
+    if [[ "${main_pid}" =~ ^[1-9][0-9]*$ && -r "/proc/${main_pid}/environ" ]] && command -v python3 >/dev/null 2>&1; then
+      python3 - "${main_pid}" <<'PY'
+import pathlib, sys
+raw = pathlib.Path(f"/proc/{sys.argv[1]}/environ").read_bytes()
+env = {}
+for item in raw.split(b"\0"):
+    if b"=" in item:
+        k, v = item.split(b"=", 1)
+        env[k.decode("utf-8", "replace")] = v.decode("utf-8", "replace")
+for key in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_SESSION_TYPE", "YDOTOOL_SOCKET"):
+    print(f"  proc {key + ':':<18} {env.get(key, '<unset>')}")
+print(f"  proc {'TV_REMOTE_PIN:':<18} {'<set>' if env.get('TV_REMOTE_PIN', '').strip() else '<unset>'}")
+if not (env.get("DISPLAY") or env.get("WAYLAND_DISPLAY")):
+    print("  [WARN] Service has neither DISPLAY nor WAYLAND_DISPLAY; run ./deploy/start-session.sh")
+PY
+    fi
+
+    if [[ "${active}" != "active" ]]; then
+      printf '\nRecent journal logs (current boot):\n'
+      journalctl --user -u "${SERVICE_NAME}" -b --no-pager -n 15 2>/dev/null || true
+    fi
+  else
+    printf '  Cannot reach systemd --user manager from this shell.\n'
+  fi
+
+  printf '\nLocal HTTP check:\n'
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - <<'PY'
+import urllib.error, urllib.request
+for path in ("/api/health", "/api/auth/status"):
+    url = f"http://127.0.0.1:8000{path}"
+    try:
+        with urllib.request.urlopen(url, timeout=2) as resp:
+            print(f"  GET {path:<18} -> {resp.status} {resp.read().decode('utf-8', 'replace')}")
+    except Exception as exc:
+        print(f"  GET {path:<18} -> FAILED ({exc})")
+PY
+  fi
 }
 
 print_summary() {
@@ -311,12 +496,14 @@ print_summary() {
   printf 'Repo path:   %s\n' "${REPO_DIR}"
   printf 'Config file: %s (preserved)\n' "${BACKEND_DIR}/config/apps.json"
   printf 'Service:     %s (systemd --user)\n' "${INSTALLED_UNIT}"
+  printf 'Autostart:   %s (desktop env sync)\n' "${INSTALLED_AUTOSTART}"
   printf '\nOpen from your phone on the same Wi-Fi (use explicit http://, not https://):\n'
   printf '  - http://%s.local:8000\n' "${host_name,,}"
   if [[ -n "${lan_ip}" ]]; then
     printf '  - http://%s:8000\n' "${lan_ip}"
   fi
   printf '\nUseful commands:\n'
+  printf '  ./deploy/install.sh --check\n'
   printf '  systemctl --user status %s\n' "${SERVICE_NAME}"
   printf '  journalctl --user -u %s -f\n' "${SERVICE_NAME}"
 
@@ -331,12 +518,17 @@ print_summary() {
     printf '  If ufw is active, re-run with --configure-ufw or run:\n'
     printf '  sudo ufw allow from 192.168.0.0/16 to any port 8000 proto tcp\n'
   fi
-  printf '\nTip: See README.md to configure closed-lid operation (logind.conf) and auto-login.\n'
+  printf '\nTip: See README.md to configure closed-lid operation (logind.conf), Wi-Fi auto-connect, and auto-login.\n'
 }
 
 main() {
   parse_args "$@"
   check_not_root
+
+  if [[ "${CHECK_ONLY}" -eq 1 ]]; then
+    run_diagnostics
+    exit 0
+  fi
 
   local session
   session="$(detect_session_type)"

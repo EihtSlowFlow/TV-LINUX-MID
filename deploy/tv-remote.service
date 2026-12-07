@@ -1,8 +1,9 @@
 [Unit]
 Description=Linux TV Remote Control Backend
 Documentation=https://github.com/EihtSlowFlow/NoSeMeOcurri-NombreA-n-007
-After=graphical-session.target network-online.target
-Wants=graphical-session.target network-online.target
+# Never add Wants=graphical-session.target here (systemd.special(7)): the desktop session owns it
+After=graphical-session.target network-online.target pipewire-pulse.service pulseaudio.service
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -10,7 +11,7 @@ WorkingDirectory=%h/linux-tv-remote/backend
 Environment=PYTHONUNBUFFERED=1
 # Optional per-host overrides (e.g. DISPLAY=:0, YDOTOOL_SOCKET=/tmp/.ydotool_socket, TV_REMOTE_PIN=1234)
 EnvironmentFile=-%h/.config/tv-remote.env
-PassEnvironment=DISPLAY WAYLAND_DISPLAY XDG_SESSION_TYPE XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS PULSE_SERVER YDOTOOL_SOCKET
+PassEnvironment=DISPLAY WAYLAND_DISPLAY XAUTHORITY XDG_SESSION_TYPE XDG_CURRENT_DESKTOP XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS PULSE_SERVER YDOTOOL_SOCKET
 ExecStart=%h/linux-tv-remote/backend/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
 Restart=on-failure
 RestartSec=3

@@ -30,7 +30,7 @@ backend/                 # Python 3.11+ / FastAPI / Uvicorn / Pydantic / websock
   config/apps.json       # Allowlist editable de plataformas y navegador
   tests/                 # Suite pytest con subprocess bloqueado/mockeado
 frontend/                # React + Vite + Tailwind CSS + lucide-react + vite-plugin-pwa
-deploy/                  # tv-remote.service (systemd --user) e install.sh
+deploy/                  # tv-remote.service (systemd --user), start-session.sh e install.sh
 ```
 
 ---
@@ -77,8 +77,9 @@ sudo apt-get install -y nodejs
 - `--skip-apt`: omite `apt-get` y `avahi-daemon` (útil para actualizaciones rápidas).
 - `--skip-build`: omite `npm ci && npm run build` (útil si copiaste `frontend/dist/` desde otra PC).
 - `--configure-ufw`: si `ufw` está activo, habilita TCP `8000` **solo** para `192.168.0.0/16`.
+- `--check`: ejecuta un diagnóstico de solo lectura (servicio, `DISPLAY`/`XAUTHORITY` reales del proceso, autostart, binarios, red y `/api/health`).
 
-El script es **idempotente**: volver a correrlo **no pisa** `backend/config/apps.json`.
+El script es **idempotente**: volver a correrlo **no pisa** `backend/config/apps.json`. Además instala un hook XDG en `~/.config/autostart/tv-remote.desktop` (`deploy/start-session.sh`) para sincronizar `DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY` y audio al entrar al escritorio (clave en **Linux Mint XFCE / LightDM**).
 
 ### 3. Actualizar más adelante
 ```bash
@@ -141,9 +142,13 @@ sudo systemctl restart systemd-logind
 ```
 *(Advertencia: reiniciar `systemd-logind` puede cerrar la sesión gráfica actual; guardá tu trabajo o reiniciá la notebook).*
 
-### 2. Auto-login y sin bloqueo de pantalla
+> **Extra obligatorio en Linux Mint XFCE:** `xfce4-power-manager` suele interceptar el cierre de tapa antes que `logind`. Abrí **Menú → Administrador de energía → General → Al cerrar la tapa del portátil (enchufado)** y elegí **Apagar pantalla** o **No hacer nada**.
+
+### 2. Auto-login, Wi-Fi automático y sin bloqueo de pantalla
 Al ser un equipo exclusivo de living, activar el inicio de sesión automático permite que ante un reinicio o corte de luz vuelva directo al escritorio y `tv-remote.service` arranque solo:
-- **Linux Mint XFCE:** *Menú → Ventana de inicio de sesión → Usuarios → Inicio de sesión automático*, y desactivar bloqueo en *Administrador de energía* / *Light Locker*.
+- **Linux Mint XFCE:** *Menú → Ventana de inicio de sesión → Usuarios → Inicio de sesión automático*, y desactivar bloqueo en *Administrador de energía* / *Light Locker* (también en *Sesión e inicio → Autoarranque de aplicaciones* verificá que **Linux TV Remote Session Sync** esté tildado).
+- **Wi-Fi automático tras auto-login (importante):** en *Conexiones de red* (icono de Wi-Fi) → editá tu red → pestaña **General** → activá **"Todos los usuarios pueden conectarse a esta red"**. Si no, NetworkManager espera que desbloquees el depósito de claves y no se conecta al reiniciar.
+- **Si Chrome pide contraseña del depósito de claves tras auto-login (XFCE):** abrí *Contraseñas y claves* (`seahorse`) → clic derecho en *Inicio de sesión* → *Cambiar contraseña* y dejala vacía *(solo recomendable en una notebook dedicada exclusivamente al TV)*.
 - **Kubuntu (KDE Plasma):** *Preferencias del Sistema → Pantalla de inicio de sesión (SDDM) → Comportamiento → Iniciar sesión automáticamente*, y desactivar bloqueo en *Bloqueo de pantalla*.
 
 ### 3. Día a día: usar `Reposo TV` / `Despertar`
@@ -226,15 +231,21 @@ En **Kubuntu (Wayland)**, `ydotool 1.0+` requiere el daemon **`ydotoold`** activ
 ## Comandos útiles y troubleshooting
 
 ```bash
+# Diagnóstico rápido completo (solo lectura, ideal tras reiniciar)
+./deploy/install.sh --check
+
 # Estado y reinicio del servicio de usuario
 systemctl --user status tv-remote.service
 systemctl --user restart tv-remote.service
+
+# Re-sincronizar variables de pantalla/audio manualmente desde el escritorio
+./deploy/start-session.sh
 
 # Logs en vivo
 journalctl --user -u tv-remote.service -f
 ```
 
-- **`DISPLAY` vacío al arrancar en Linux Mint XFCE / LightDM:** agregá `DISPLAY=:0` en `~/.config/tv-remote.env` y reiniciá el servicio (`systemctl --user restart tv-remote.service`).
+- **Fallan botones al reiniciar en Linux Mint XFCE (`DISPLAY` o `XAUTHORITY` vacíos):** volvé a correr `./deploy/install.sh --skip-apt --skip-build` para instalar `~/.config/autostart/tv-remote.desktop` y verificá con `./deploy/install.sh --check` que `proc DISPLAY` y `proc XAUTHORITY` tengan valor. Como respaldo manual, podés agregar `DISPLAY=:0` en `~/.config/tv-remote.env`.
 - **`Invalid HTTP request received` en logs:** el celular abrió `https://` en vez de `http://`.
 - **La página vieja sigue cargando tras actualizar:** recargá dos veces en el celular para que el Service Worker (`autoUpdate`) active el nuevo bundle.
 - **No aparece `playerctl` o no responde Play/Pausa:** verificá que esté instalado (`sudo apt install -y playerctl`) y que haya un video/audio reproduciéndose.
@@ -246,9 +257,9 @@ journalctl --user -u tv-remote.service -f
 Si solo usaste una notebook para pruebas y querés quitar **Linux TV Remote** limpiamente:
 
 ```bash
-# 1. Detener y deshabilitar el servicio de usuario
+# 1. Detener y deshabilitar el servicio de usuario y el hook de autoarranque
 systemctl --user disable --now tv-remote.service
-rm -f ~/.config/systemd/user/tv-remote.service
+rm -f ~/.config/systemd/user/tv-remote.service ~/.config/autostart/tv-remote.desktop
 systemctl --user daemon-reload
 systemctl --user reset-failed 2>/dev/null || true
 
