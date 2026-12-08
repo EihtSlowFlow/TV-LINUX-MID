@@ -4,11 +4,12 @@
   html {
     color-scheme: dark;
     background-color: #020617;
+    overscroll-behavior: none;
     -webkit-tap-highlight-color: transparent;
   }
 
   body {
-    overscroll-behavior-y: contain;
+    overscroll-behavior: none;
     padding-top: env(safe-area-inset-top);
     padding-bottom: env(safe-area-inset-bottom);
   }

@@ -487,27 +487,31 @@ export default function App() {
   const presetBackground = hasCustomPhoto ? undefined : getPresetBackground(wallpaper.presetId);
 
   return (
-    <div
-      style={presetBackground ? { background: presetBackground } : undefined}
-      className="relative min-h-dvh bg-slate-950 text-slate-100"
-    >
-      {hasCustomPhoto && (
-        <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
-          <img
-            src={wallpaper.dataUrl}
-            alt=""
-            style={{
-              filter: wallpaper.blur > 0 ? `blur(${wallpaper.blur}px)` : undefined,
-              transform: wallpaper.blur > 0 ? 'scale(1.06)' : undefined,
-            }}
-            className="h-full w-full object-cover"
-          />
-          <div
-            style={{ backgroundColor: `rgba(2, 6, 23, ${wallpaper.dim / 100})` }}
-            className="absolute inset-0"
-          />
-        </div>
-      )}
+    <div className="relative min-h-dvh bg-slate-950 text-slate-100">
+      {/* Lock height to 100lvh so hiding Chrome's mobile URL bar never stretches the wallpaper */}
+      <div
+        aria-hidden="true"
+        style={presetBackground ? { background: presetBackground } : undefined}
+        className="pointer-events-none fixed top-0 left-0 z-0 h-lvh w-full overflow-hidden bg-slate-950"
+      >
+        {hasCustomPhoto && (
+          <>
+            <img
+              src={wallpaper.dataUrl}
+              alt=""
+              style={{
+                filter: wallpaper.blur > 0 ? `blur(${wallpaper.blur}px)` : undefined,
+                transform: wallpaper.blur > 0 ? 'scale(1.06)' : undefined,
+              }}
+              className="block h-full w-full object-cover object-center"
+            />
+            <div
+              style={{ backgroundColor: `rgba(2, 6, 23, ${wallpaper.dim / 100})` }}
+              className="absolute inset-0"
+            />
+          </>
+        )}
+      </div>
 
       <div className="relative z-10 mx-auto flex min-h-dvh w-full max-w-md flex-col px-4 py-4">
         <header className="flex items-center justify-between gap-3">
