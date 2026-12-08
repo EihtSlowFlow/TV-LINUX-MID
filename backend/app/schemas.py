@@ -145,6 +145,33 @@ def validate_input_text(value: str) -> str:
     return value
 
 
+AudioOutputKind = Literal["hdmi", "bluetooth", "headphones", "speaker"]
+
+
+class AudioOutput(BaseModel):
+    id: str
+    label: str
+    kind: AudioOutputKind
+    active: bool
+
+
+class AudioOutputsResponse(BaseModel):
+    status: Literal["ok"] = "ok"
+    outputs: list[AudioOutput]
+
+
+class AudioOutputRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1, max_length=256)
+
+
+class AudioOutputSelectResponse(ActionResponse):
+    action: Literal["audio-output"] = "audio-output"
+    id: str
+    label: str
+
+
 class VolumeResponse(ActionResponse):
     action: Literal["volume"] = "volume"
     delta: VolumeDelta

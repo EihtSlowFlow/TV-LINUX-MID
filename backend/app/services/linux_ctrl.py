@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -18,6 +19,8 @@ from app.schemas import (
     MAX_SCROLL_TICKS,
     AppEntry,
     AppsConfig,
+    AudioOutput,
+    AudioOutputKind,
     validate_browser_bin,
     validate_http_url,
     validate_input_text,
@@ -165,18 +168,42 @@ def get_app_by_id(app_id: str, config_path: Path | None = None) -> AppEntry | No
     return next((entry for entry in config.apps if entry.id == app_id), None)
 
 
-def _run_command(args: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
+_PACTL_PROFILE_RE = re.compile(
+    r"^\t\t([^:\s]+(?::[^:\s]+)*):\s*(.+?)\s*\(sinks:\s*(\d+),\s*sources:\s*\d+,\s*priority:\s*(\d+)(?:,\s*available:\s*(\w+))?\)\s*$"
+)
+_AUDIO_KIND_ORDER: dict[AudioOutputKind, int] = {
+    "hdmi": 0,
+    "speaker": 1,
+    "headphones": 2,
+    "bluetooth": 3,
+}
+
+
+class AudioOutputNotFoundError(LinuxControlError):
+    """Raised when a requested audio output id is not in the live pactl allowlist."""
+
+
+def _run_command(
+    args: list[str],
+    *,
+    check: bool = True,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
     """Execute a system binary with shell=False and log failures server-side only."""
     binary = args[0]
+    run_kwargs: dict[str, object] = {
+        "check": check,
+        "shell": False,
+        "capture_output": True,
+        "text": True,
+        "timeout": COMMAND_TIMEOUT_SECONDS,
+    }
+    if env is not None:
+        run_kwargs["env"] = env
+        run_kwargs["encoding"] = "utf-8"
+        run_kwargs["errors"] = "replace"
     try:
-        return subprocess.run(
-            args,
-            check=check,
-            shell=False,
-            capture_output=True,
-            text=True,
-            timeout=COMMAND_TIMEOUT_SECONDS,
-        )
+        return subprocess.run(args, **run_kwargs)  # type: ignore[call-overload]
     except FileNotFoundError as exc:
         logger.error("System binary not found: %s", binary)
         raise CommandNotFoundError(binary) from exc
@@ -194,6 +221,13 @@ def _run_command(args: list[str], *, check: bool = True) -> subprocess.Completed
     except OSError as exc:
         logger.error("OS error executing %s: %s", binary, exc)
         raise CommandExecutionError(binary) from exc
+
+
+def _c_locale_env() -> dict[str, str]:
+    """Force English pactl headings while keeping inherited desktop session variables."""
+    env = os.environ.copy()
+    env["LC_ALL"] = "C"
+    return env
 
 
 def _run_best_effort(args: list[str]) -> subprocess.CompletedProcess[str] | None:
@@ -393,6 +427,47 @@ def activate_platform(
     return "launched"
 
 
+def open_browser_full(config_path: Path | None = None) -> None:
+    """Open the dedicated TV browser profile as a normal window (tabs, menu, login, extensions)."""
+    global _active_app_id, _screen_asleep
+
+    config = load_apps_config(config_path)
+    validated_browser = validate_browser_bin(config.browser_bin)
+    resolved_profile = resolve_profile_dir(config.profile_dir)
+
+    with _state_lock:
+        was_asleep = _screen_asleep
+        _active_app_id = None
+
+    if was_asleep and _try_wake_display_best_effort():
+        with _state_lock:
+            _screen_asleep = False
+
+    _close_profile_processes(resolved_profile, required=True)
+
+    try:
+        subprocess.Popen(
+            [
+                validated_browser,
+                f"--user-data-dir={resolved_profile}",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--start-maximized",
+            ],
+            shell=False,
+            start_new_session=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except FileNotFoundError as exc:
+        logger.error("Browser binary not found: %s", validated_browser)
+        raise CommandNotFoundError(validated_browser) from exc
+    except OSError as exc:
+        logger.error("Failed to launch browser %s: %s", validated_browser, exc)
+        raise CommandExecutionError(validated_browser) from exc
+
+
 def media_play_pause() -> None:
     _run_command(["playerctl", "play-pause"])
 
@@ -413,6 +488,257 @@ def adjust_volume(delta: str) -> None:
 
 def toggle_mute() -> None:
     _run_command(["pactl", "set-sink-mute", DEFAULT_AUDIO_SINK, "toggle"])
+
+
+def _classify_audio_kind(name: str, description: str = "", port: str = "") -> AudioOutputKind:
+    haystack = f"{name} {description} {port}".lower()
+    if "bluez" in haystack or "bluetooth" in haystack:
+        return "bluetooth"
+    if "hdmi" in haystack or "displayport" in haystack:
+        return "hdmi"
+    if "headphone" in haystack or "headset" in haystack or "auricular" in haystack:
+        return "headphones"
+    return "speaker"
+
+
+def _parse_pactl_sinks(raw_text: str) -> list[dict[str, str]]:
+    sinks: list[dict[str, str]] = []
+    current: dict[str, str] | None = None
+    for line in raw_text.splitlines():
+        if line.startswith("Sink #"):
+            if current and current.get("name"):
+                sinks.append(current)
+            current = {}
+            continue
+        if current is None:
+            continue
+        if line.startswith("\tName: "):
+            current["name"] = line.split(": ", 1)[1].strip()
+        elif line.startswith("\tDescription: "):
+            current["description"] = line.split(": ", 1)[1].strip()
+        elif line.startswith("\tActive Port: "):
+            current["active_port"] = line.split(": ", 1)[1].strip()
+        elif line.startswith("\t\tdevice.bus_path = "):
+            current["bus_path"] = line.split(" = ", 1)[1].strip().strip('"')
+    if current and current.get("name"):
+        sinks.append(current)
+    return sinks
+
+
+def _parse_pactl_cards(raw_text: str) -> list[dict[str, object]]:
+    cards: list[dict[str, object]] = []
+    current: dict[str, object] | None = None
+    in_profiles = False
+
+    for line in raw_text.splitlines():
+        if line.startswith("Card #"):
+            if current and current.get("name"):
+                cards.append(current)
+            current = {"profiles": []}
+            in_profiles = False
+            continue
+        if current is None:
+            continue
+        if line.startswith("\tName: "):
+            current["name"] = line.split(": ", 1)[1].strip()
+            in_profiles = False
+        elif line.startswith("\tActive Profile: "):
+            current["active_profile"] = line.split(": ", 1)[1].strip()
+            in_profiles = False
+        elif line == "\tProfiles:":
+            in_profiles = True
+        elif line.startswith("\t") and not line.startswith("\t\t"):
+            in_profiles = False
+        elif in_profiles:
+            match = _PACTL_PROFILE_RE.match(line)
+            if match:
+                prof_name, prof_desc, sink_count, priority, available = match.groups()
+                profiles_list = current["profiles"]
+                assert isinstance(profiles_list, list)
+                profiles_list.append(
+                    {
+                        "name": prof_name,
+                        "description": prof_desc.strip(),
+                        "sinks": int(sink_count),
+                        "priority": int(priority),
+                        "available": (available or "yes").lower(),
+                    }
+                )
+        elif line.startswith("\t\tdevice.description = "):
+            current["description"] = line.split(" = ", 1)[1].strip().strip('"')
+
+    if current and current.get("name"):
+        cards.append(current)
+    return cards
+
+
+def _card_device_token(card_name: str) -> str:
+    return card_name.removeprefix("alsa_card.").removeprefix("bluez_card.")
+
+
+def _profile_group(profile_name: str) -> str | None:
+    lower = profile_name.lower()
+    if lower in {"off", "pro-audio"} or "surround" in lower or "iec958" in lower:
+        return None
+    if "hdmi" in lower:
+        # Distinguish HDMI 1 vs HDMI 2 (extra1) when multiple HDMI outputs are connected
+        extra = re.search(r"extra\d+", lower)
+        return f"hdmi-{extra.group(0)}" if extra else "hdmi"
+    if "analog" in lower:
+        return "analog"
+    return None
+
+
+def _friendly_audio_label(name: str, description: str, kind: AudioOutputKind) -> str:
+    clean_desc = description.strip()
+    if clean_desc and clean_desc != "(null)":
+        return clean_desc
+    if kind == "hdmi":
+        return "HDMI (TV)"
+    if kind == "bluetooth":
+        return "Bluetooth"
+    if kind == "headphones":
+        return "Auriculares"
+    return name
+
+
+def list_audio_outputs() -> list[AudioOutput]:
+    """Return active PipeWire/PulseAudio sinks plus switchable inactive HDMI/analog card profiles."""
+    c_env = _c_locale_env()
+    default_res = _run_command(["pactl", "get-default-sink"], check=False, env=c_env)
+    default_sink = default_res.stdout.strip() if default_res.returncode == 0 else ""
+
+    sinks_res = _run_command(["pactl", "list", "sinks"], env=c_env)
+    raw_sinks = _parse_pactl_sinks(sinks_res.stdout)
+
+    # Hide dummy auto_null sink whenever at least one real output exists
+    real_sinks = [s for s in raw_sinks if s["name"] != "auto_null"]
+    if real_sinks:
+        raw_sinks = real_sinks
+
+    outputs: list[AudioOutput] = []
+    for sink in raw_sinks:
+        sink_name = sink["name"]
+        desc = sink.get("description", "")
+        port = sink.get("active_port", "")
+        kind = _classify_audio_kind(sink_name, desc, port)
+        outputs.append(
+            AudioOutput(
+                id=f"sink:{sink_name}",
+                label=_friendly_audio_label(sink_name, desc, kind),
+                kind=kind,
+                active=sink_name == default_sink,
+            )
+        )
+
+    # Also expose available inactive HDMI/analog profiles (single-card Intel HDA notebooks)
+    cards_res = _run_command(["pactl", "list", "cards"], check=False, env=c_env)
+    if cards_res.returncode == 0:
+        for card in _parse_pactl_cards(cards_res.stdout):
+            card_name = str(card["name"])
+            active_profile = str(card.get("active_profile", ""))
+            active_group = _profile_group(active_profile)
+            token = _card_device_token(card_name)
+            card_sinks = [s for s in raw_sinks if token and token in s["name"]]
+            best_by_group: dict[str, dict[str, object]] = {}
+
+            profiles = card.get("profiles", [])
+            assert isinstance(profiles, list)
+            for prof in profiles:
+                if prof["sinks"] < 1 or prof["available"] == "no":
+                    continue
+                group = _profile_group(str(prof["name"]))
+                if group is None or group == active_group:
+                    continue
+                # Skip if a sink on this same card already covers that group (e.g. active HDMI)
+                if group.startswith("hdmi") and any(
+                    "hdmi" in s["name"].lower() for s in card_sinks
+                ) and group == "hdmi":
+                    continue
+                if group == "analog" and any("analog" in s["name"].lower() for s in card_sinks):
+                    continue
+                prev = best_by_group.get(group)
+                if prev is None or int(prof["priority"]) > int(prev["priority"]):
+                    best_by_group[group] = prof
+
+            card_desc = str(card.get("description", "")).strip()
+            for group, prof in best_by_group.items():
+                prof_name = str(prof["name"])
+                prof_desc = str(prof["description"]).strip()
+                kind: AudioOutputKind = "hdmi" if group.startswith("hdmi") else "speaker"
+                label = f"{card_desc} — {prof_desc}" if card_desc and prof_desc else (
+                    prof_desc or ("HDMI (TV)" if kind == "hdmi" else "Parlantes (Analógico)")
+                )
+                outputs.append(
+                    AudioOutput(
+                        id=f"profile:{card_name}::{prof_name}",
+                        label=label,
+                        kind=kind,
+                        active=False,
+                    )
+                )
+
+    outputs.sort(key=lambda item: (_AUDIO_KIND_ORDER[item.kind], item.label.lower()))
+    return outputs
+
+
+def _move_active_streams_to_sink(sink_name: str) -> None:
+    inputs_res = _run_best_effort(["pactl", "list", "short", "sink-inputs"])
+    if inputs_res is None or inputs_res.returncode != 0:
+        return
+    for line in inputs_res.stdout.splitlines():
+        parts = line.split()
+        if parts and parts[0].isdigit():
+            _run_best_effort(["pactl", "move-sink-input", parts[0], sink_name])
+
+
+def select_audio_output(output_id: str) -> AudioOutput:
+    """Switch default audio output strictly against the live pactl allowlist and move streams."""
+    outputs = list_audio_outputs()
+    selected = next((item for item in outputs if item.id == output_id), None)
+    if selected is None:
+        raise AudioOutputNotFoundError(output_id)
+
+    if selected.id.startswith("sink:"):
+        sink_name = selected.id.removeprefix("sink:")
+        _run_command(["pactl", "set-default-sink", sink_name])
+        _move_active_streams_to_sink(sink_name)
+        return selected.model_copy(update={"active": True})
+
+    if selected.id.startswith("profile:"):
+        payload = selected.id.removeprefix("profile:")
+        card_name, profile_name = payload.split("::", 1)
+        c_env = _c_locale_env()
+        before_res = _run_command(["pactl", "list", "short", "sinks"], check=False, env=c_env)
+        before_names = {
+            line.split()[1] for line in before_res.stdout.splitlines() if len(line.split()) >= 2
+        }
+
+        _run_command(["pactl", "set-card-profile", card_name, profile_name])
+
+        after_res = _run_command(["pactl", "list", "short", "sinks"], check=False, env=c_env)
+        after_names = [
+            line.split()[1] for line in after_res.stdout.splitlines() if len(line.split()) >= 2
+        ]
+        token = _card_device_token(card_name)
+        target_sink = next((name for name in after_names if name not in before_names), None)
+        if target_sink is None and token:
+            want_hdmi = "hdmi" in profile_name.lower()
+            target_sink = next(
+                (
+                    name
+                    for name in after_names
+                    if token in name and (("hdmi" in name.lower()) == want_hdmi)
+                ),
+                None,
+            ) or next((name for name in after_names if token in name), None)
+
+        if target_sink:
+            _run_command(["pactl", "set-default-sink", target_sink])
+            _move_active_streams_to_sink(target_sink)
+        return selected.model_copy(update={"active": True})
+
+    raise AudioOutputNotFoundError(output_id)
 
 
 def set_display_power(state: Literal["off", "on"]) -> None:

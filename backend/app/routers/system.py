@@ -7,6 +7,12 @@ from app.services import linux_ctrl
 router = APIRouter(prefix="/api/system", tags=["system"], dependencies=[Depends(require_pin)])
 
 
+@router.post("/browser", response_model=ActionResponse)
+def open_browser() -> ActionResponse:
+    linux_ctrl.open_browser_full()
+    return ActionResponse(action="browser")
+
+
 @router.post("/standby", response_model=ActionResponse)
 def standby() -> ActionResponse:
     linux_ctrl.standby_display()

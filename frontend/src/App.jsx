@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Lock, MousePointer2, RefreshCw, SlidersHorizontal, Tv } from 'lucide-react';
+import { Menu, MousePointer2, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import {
   ApiError,
   adjustVolume,
@@ -12,6 +12,7 @@ import {
   mediaNext,
   mediaPlayPause,
   mediaPrev,
+  openFullBrowser,
   poweroffSystem,
   setStoredPin,
   standbyDisplay,
@@ -21,8 +22,9 @@ import {
 } from './api/client.js';
 import { AppGrid } from './components/AppGrid.jsx';
 import { MediaControls } from './components/MediaControls.jsx';
+import { MenuDrawer } from './components/MenuDrawer.jsx';
 import { PinModal } from './components/PinModal.jsx';
-import { PowerBar } from './components/PowerBar.jsx';
+import { PowerBar, PowerConfirmModal } from './components/PowerBar.jsx';
 import { TouchpadPanel } from './components/TouchpadPanel.jsx';
 
 const HEALTH_POLL_INTERVAL_MS = 30000;
@@ -79,6 +81,9 @@ function formatErrorMessage(error, fallbackMessage) {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('remote');
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [confirmPowerTarget, setConfirmPowerTarget] = useState(null);
+  const [isOpeningBrowser, setIsOpeningBrowser] = useState(false);
   const [connectionStatus, setConnectionStatus] = useState('checking');
   const [pinRequired, setPinRequired] = useState(false);
   const [isPinModalOpen, setIsPinModalOpen] = useState(false);
@@ -128,7 +133,20 @@ export default function App() {
     setPinRequired(true);
     setPinModalError(errorText);
     setIsPinModalOpen(true);
+    setIsMenuOpen(false);
+    setConfirmPowerTarget(null);
   }, []);
+
+  const handleAuthApiError = useCallback(
+    (error) => {
+      setConnectionStatus('online');
+      if (error?.detail === 'Invalid PIN') {
+        clearStoredPin();
+      }
+      openPinPrompt(error?.detail === 'Invalid PIN' ? 'PIN incorrecto.' : null);
+    },
+    [openPinPrompt],
+  );
 
   const loadApps = useCallback(async () => {
     setIsLoadingApps(true);
@@ -334,6 +352,23 @@ export default function App() {
     [launchingAppId, runCommand],
   );
 
+  const handleOpenBrowser = useCallback(async () => {
+    if (isOpeningBrowser) return;
+    setIsOpeningBrowser(true);
+    try {
+      await runCommand(openFullBrowser, {
+        successMessage: 'Abriendo navegador completo',
+        errorMessage: 'No se pudo abrir el navegador',
+        onSuccess: () => {
+          setActiveAppId(null);
+          setScreenAsleep(false);
+        },
+      });
+    } finally {
+      setIsOpeningBrowser(false);
+    }
+  }, [isOpeningBrowser, runCommand]);
+
   const handleStandby = useCallback(async () => {
     setPendingPowerAction('standby');
     try {
@@ -397,6 +432,19 @@ export default function App() {
     }
   }, [runCommand]);
 
+  const handleConfirmPower = useCallback(async () => {
+    if (!confirmPowerTarget || pendingPowerAction !== null) return;
+    try {
+      if (confirmPowerTarget === 'suspend') {
+        await handleSuspend();
+      } else {
+        await handlePoweroff();
+      }
+    } finally {
+      setConfirmPowerTarget(null);
+    }
+  }, [confirmPowerTarget, handlePoweroff, handleSuspend, pendingPowerAction]);
+
   const isOffline = connectionStatus === 'offline';
   const isChecking = connectionStatus === 'checking';
   const statusMeta = STATUS_META[connectionStatus];
@@ -407,9 +455,15 @@ export default function App() {
       <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col px-4 py-4">
         <header className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-sky-400">
-              <Tv className="h-5 w-5" aria-hidden="true" />
-            </div>
+            <button
+              type="button"
+              onClick={() => setIsMenuOpen(true)}
+              aria-label="Abrir menú de opciones"
+              aria-expanded={isMenuOpen}
+              className="flex h-10 w-10 touch-manipulation items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-200 transition select-none hover:bg-slate-800 hover:text-white active:scale-95"
+            >
+              <Menu className="h-5 w-5" aria-hidden="true" />
+            </button>
             <div>
               <h1 className="text-base font-semibold leading-tight tracking-tight text-slate-100">
                 TV Remote
@@ -424,33 +478,19 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            {pinRequired && !isPinModalOpen && (
-              <button
-                type="button"
-                onClick={handleLock}
-                aria-label="Bloquear control y borrar PIN guardado"
-                title="Bloquear control"
-                className="flex h-10 w-10 touch-manipulation items-center justify-center rounded-full border border-slate-700 bg-slate-900 text-slate-300 transition select-none hover:text-white active:scale-95"
-              >
-                <Lock className="h-4 w-4" aria-hidden="true" />
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => refreshHealth({ showChecking: true, forceReloadApps: true })}
-              aria-label={`Estado: ${statusMeta.label}. Tocar para actualizar conexión`}
-              className={`inline-flex min-h-10 touch-manipulation items-center gap-2 rounded-full border px-3 text-xs font-medium transition select-none active:scale-95 ${statusMeta.pillClass}`}
-            >
-              <span className={`h-2 w-2 rounded-full ${statusMeta.dotClass}`} aria-hidden="true" />
-              <span>{statusMeta.label}</span>
-              <RefreshCw
-                className={`h-3.5 w-3.5 opacity-75 ${isChecking ? 'animate-spin' : ''}`}
-                aria-hidden="true"
-              />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => refreshHealth({ showChecking: true, forceReloadApps: true })}
+            aria-label={`Estado: ${statusMeta.label}. Tocar para actualizar conexión`}
+            className={`inline-flex min-h-10 touch-manipulation items-center gap-2 rounded-full border px-3 text-xs font-medium transition select-none active:scale-95 ${statusMeta.pillClass}`}
+          >
+            <span className={`h-2 w-2 rounded-full ${statusMeta.dotClass}`} aria-hidden="true" />
+            <span>{statusMeta.label}</span>
+            <RefreshCw
+              className={`h-3.5 w-3.5 opacity-75 ${isChecking ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
+          </button>
         </header>
 
         <nav
@@ -562,8 +602,6 @@ export default function App() {
                 pendingAction={pendingPowerAction}
                 onStandby={handleStandby}
                 onWake={handleWake}
-                onSuspend={handleSuspend}
-                onPoweroff={handlePoweroff}
               />
             </>
           ) : (
@@ -578,6 +616,28 @@ export default function App() {
           )}
         </main>
       </div>
+
+      <MenuDrawer
+        isOpen={isMenuOpen && !isPinModalOpen}
+        isOffline={isOffline}
+        pinRequired={pinRequired}
+        isBusy={pendingPowerAction !== null}
+        isOpeningBrowser={isOpeningBrowser}
+        onClose={() => setIsMenuOpen(false)}
+        onOpenBrowser={handleOpenBrowser}
+        onLock={handleLock}
+        onRequestPower={(target) => setConfirmPowerTarget(target)}
+        onAuthError={handleAuthApiError}
+        onNotify={showFeedback}
+        onHaptic={triggerHaptic}
+      />
+
+      <PowerConfirmModal
+        target={confirmPowerTarget}
+        isBusy={pendingPowerAction !== null}
+        onCancel={() => setConfirmPowerTarget(null)}
+        onConfirm={handleConfirmPower}
+      />
 
       {isPinModalOpen && !isOffline && (
         <PinModal initialError={pinModalError} onUnlocked={handlePinUnlocked} />

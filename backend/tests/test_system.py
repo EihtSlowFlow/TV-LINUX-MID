@@ -1,5 +1,6 @@
+import os
 import subprocess
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -35,6 +36,7 @@ def test_system_power_endpoints(
 @pytest.mark.parametrize(
     "route",
     [
+        "/api/system/browser",
         "/api/system/standby",
         "/api/system/wake",
         "/api/system/suspend",
@@ -156,4 +158,66 @@ def test_wake_without_graphical_session_returns_500(
     response = client.post("/api/system/wake")
     assert response.status_code == 500
     assert response.json() == {"detail": "System command failed"}
+
+
+def test_open_full_browser_clears_active_app_wakes_display_and_launches_normal_window(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+    expected_profile = os.path.normpath(os.path.expanduser("~/.tv-profile"))
+    commands: list[list[str]] = []
+
+    def fake_run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        assert kwargs["shell"] is False
+        commands.append(args)
+        return subprocess.CompletedProcess(args=args, returncode=0, stdout="", stderr="")
+
+    with (
+        patch("app.services.linux_ctrl.subprocess.run", side_effect=fake_run),
+        patch("app.services.linux_ctrl.subprocess.Popen", return_value=MagicMock()) as mock_popen,
+    ):
+        assert client.post("/api/apps/netflix").status_code == 200
+        assert client.post("/api/system/standby").status_code == 200
+        commands.clear()
+        mock_popen.reset_mock()
+
+        resp = client.post("/api/system/browser")
+
+    assert resp.status_code == 200
+    assert resp.json() == {"status": "ok", "action": "browser"}
+    assert ["kscreen-doctor", "--dpms", "on"] in commands
+    assert ["pkill", "-f", expected_profile] in commands
+    mock_popen.assert_called_once()
+    popen_cmd = mock_popen.call_args.args[0]
+    assert popen_cmd == [
+        "google-chrome",
+        f"--user-data-dir={expected_profile}",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--start-maximized",
+    ]
+    assert mock_popen.call_args.kwargs["shell"] is False
+    assert mock_popen.call_args.kwargs["start_new_session"] is True
+
+    apps_state = client.get("/api/apps").json()
+    assert apps_state["active_app_id"] is None
+    assert apps_state["screen_asleep"] is False
+
+
+def test_open_full_browser_missing_binary_returns_generic_500(client: TestClient) -> None:
+    ok = subprocess.CompletedProcess(args=["pkill"], returncode=1, stdout="", stderr="")
+    with (
+        patch("app.services.linux_ctrl.subprocess.run", return_value=ok),
+        patch(
+            "app.services.linux_ctrl.subprocess.Popen",
+            side_effect=FileNotFoundError("/usr/bin/google-chrome"),
+        ),
+    ):
+        resp = client.post("/api/system/browser")
+
+    assert resp.status_code == 500
+    assert resp.json() == {"detail": "System command unavailable"}
+    assert "google-chrome" not in resp.text
 

@@ -12,9 +12,9 @@ Probada en escritorio Linux real (**Kubuntu Wayland**) y pensada para distribuci
 
 - **Acceso directo a plataformas** (`Netflix`, `YouTube`, `Crunchyroll`, `Spotify`, editable en `backend/config/apps.json`): abre la web en modo `--app --start-fullscreen` usando un perfil dedicado (`~/.tv-profile`) para conservar sesiones iniciadas y soporte **Widevine DRM** sin tocar tu navegador personal.
 - **Sin reinicios accidentales:** detecta si la plataforma ya está activa (`pgrep -f`), intenta traerla al frente (`xdotool`/`kdotool`) y ofrece un botón explícito **Reiniciar** (`?force=true`). El estado activo se sincroniza entre recargas y distintos celulares.
-- **Control multimedia y audio:** `Play/Pausa`, `Anterior`, `Siguiente` (`playerctl` / MPRIS) y volumen (`-5%`, `+5%`, `-10%`, `+10%`, `Mute` vía `pactl` / PipeWire / PulseAudio).
+- **Control multimedia y audio:** `Play/Pausa`, `Anterior`, `Siguiente` (`playerctl` / MPRIS) y volumen (`-5%`, `+5%`, `-10%`, `+10%` con **mantener presionado** para repetir rápido, y `Mute` vía `pactl` / PipeWire / PulseAudio).
+- **Menú `☰` de opciones secundarias:** mantiene la pantalla principal limpia y agrupa **selector de salida de audio** (HDMI / Parlantes / Bluetooth, soporta sinks y perfiles de tarjeta y mueve el audio activo al instante), **Abrir navegador completo** (para iniciar sesión o instalar adblock en `~/.tv-profile` sin usar terminal), **Bloquear PIN** (si está activo) y **`Suspender` / `Apagar`** (con modal de confirmación obligatorio).
 - **Modo `Reposo TV` / `Despertar` (para notebook cerrada 24/7):** pausa la reproducción, cierra el perfil TV y apaga solo la salida de video HDMI (`xset dpms` en X11 / `kscreen-doctor --dpms` en KDE Wayland) **manteniendo FastAPI encendido** para despertar al instante desde el celular.
-- **Energía protegida:** `Suspender` y `Apagar` (`systemctl`) siempre detrás de un modal de confirmación con foco inicial en **Cancelar**.
 - **Pestaña `Mouse y teclado` (`/ws/touchpad`):** panel táctil en vivo (1 dedo mover/tap, 2 dedos scroll/click derecho, barra lateral de scroll, sensibilidad `1× / 1.6× / 2.6×`), teclado remoto (texto simple o `+ Enter`), accesos rápidos (`Atrás`, `Esc`, `Tab`, `Full`) y D-pad 3×3 (`⌫`, flechas, `OK`, `Espacio`, `±10s`).
 - **PWA mobile-first tema oscuro (`bg-slate-950`):** servida junto con `/api/*` y `/ws/*` desde un único origen en el puerto `8000` (sin bases de datos ni Redux).
 
@@ -120,7 +120,7 @@ Editá `backend/config/apps.json` (se lee en cada solicitud, **no hace falta rei
 
 - Solo se permiten URLs `http://` o `https://` y colores hex `#RRGGBB`.
 - `browser_bin` puede cambiarse a `brave-browser` o `chromium` si usás otro navegador.
-- Como `~/.tv-profile` es un perfil real de Chrome, la primera vez iniciás sesión (y podés instalar una extensión bloqueadora de anuncios si querés) y queda persistido.
+- Como `~/.tv-profile` es un perfil real de Chrome, podés abrir **`☰ → Abrir navegador completo`** desde el celular para iniciar sesión o instalar un bloqueador de anuncios (p. ej. *uBlock Origin Lite* en modo Óptimo/Completo) sin usar la terminal; todo queda persistido. *(Al volver a tocar Netflix/YouTube regresa a pantalla completa sin barras).*
 
 ---
 

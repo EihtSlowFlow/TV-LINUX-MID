@@ -166,6 +166,19 @@ export function toggleMute() {
   return postAction('/media/mute');
 }
 
+export async function fetchAudioOutputs() {
+  const data = await request('/media/audio-outputs');
+  return Array.isArray(data.outputs) ? data.outputs : [];
+}
+
+export function selectAudioOutput(id) {
+  return postAction('/media/audio-output', { id });
+}
+
+export function openFullBrowser() {
+  return postAction('/system/browser');
+}
+
 export function standbyDisplay() {
   return postAction('/system/standby');
 }

@@ -15,7 +15,7 @@
 - `backend/config/apps.json`: User-editable list of streaming platforms and browser settings.
 - `backend/tests/`: Automated `pytest` suite with mocked `subprocess` calls.
 - `frontend/src/api/client.js`: Centralized `fetch` client targeting `/api/*`.
-- `frontend/src/components/`: Mobile-first remote UI (`AppGrid.jsx`, `MediaControls.jsx`, `PowerBar.jsx`, `TouchpadPanel.jsx`, `PinModal.jsx`).
+- `frontend/src/components/`: Mobile-first remote UI (`AppGrid.jsx`, `MediaControls.jsx`, `PowerBar.jsx`, `TouchpadPanel.jsx`, `MenuDrawer.jsx`, `PinModal.jsx`).
 - `deploy/`: `tv-remote.service` (`systemd --user`), `start-session.sh` (XDG autostart session env sync), and `install.sh` (with `--check` diagnostics).
 
 ## Runtime modes
@@ -35,6 +35,9 @@
 | `POST /api/media/prev` | Previous track/episode | `playerctl previous` |
 | `POST /api/media/volume` | Adjust volume (`{"delta": "+5%"}`) | `pactl set-sink-volume @DEFAULT_SINK@ <delta>` |
 | `POST /api/media/mute` | Toggle mute | `pactl set-sink-mute @DEFAULT_SINK@ toggle` |
+| `GET /api/media/audio-outputs` | List active audio sinks and available inactive HDMI/analog card profiles | `LC_ALL=C pactl get-default-sink`, `list sinks`, `list cards` |
+| `POST /api/media/audio-output` | Switch default output against live allowlist and move active streams (`{"id": "..."}`) | `pactl set-default-sink` / `set-card-profile` + `move-sink-input` |
+| `POST /api/system/browser` | Launch dedicated TV profile as normal browser window (login, extensions, adblock) | `pkill -f <profile_dir>` + `Popen([browser, --user-data-dir, --no-first-run, --no-default-browser-check, --start-maximized])` |
 | `POST /api/system/standby` | Turn display off while keeping API online | Best-effort `playerctl pause` + `pkill -f <profile_dir>` + `kscreen-doctor --dpms off` (Wayland) / `xset dpms force off` (X11) |
 | `POST /api/system/wake` | Turn display back on | `kscreen-doctor --dpms on` (Wayland) / `xset dpms force on` + `xset s reset` (X11) |
 | `POST /api/system/suspend` | Suspend notebook | `systemctl suspend` |
