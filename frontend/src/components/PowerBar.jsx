@@ -103,32 +103,41 @@ export function PowerConfirmModal({ target, isBusy, onCancel, onConfirm }) {
   );
 }
 
-export function PowerBar({ disabled, screenAsleep, pendingAction, onStandby, onWake }) {
+export function PowerBar({
+  disabled,
+  screenAsleep,
+  pendingAction,
+  compact = false,
+  onStandby,
+  onWake,
+}) {
   const isBusy = pendingAction !== null;
+  const buttonHeight = compact ? 'min-h-12 text-xs rounded-xl' : 'min-h-16 text-sm rounded-2xl';
+  const iconSize = compact ? 'h-4 w-4' : 'h-5 w-5';
 
   return (
     <section aria-label="Control de pantalla" className="space-y-2.5">
-      <h2 className="px-1 text-xs font-semibold tracking-wider text-slate-400 uppercase">
+      <h3 className="px-1 text-xs font-semibold tracking-wider text-slate-400 uppercase">
         Pantalla
-      </h2>
+      </h3>
 
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-2 gap-2.5">
         <button
           type="button"
           disabled={disabled || isBusy}
           aria-label="Poner pantalla en reposo sin apagar el servidor"
           aria-pressed={screenAsleep}
           onClick={onStandby}
-          className={`flex min-h-16 touch-manipulation items-center justify-center gap-2 rounded-2xl border px-3 text-sm font-semibold transition duration-100 select-none active:scale-95 disabled:opacity-40 ${
+          className={`flex touch-manipulation items-center justify-center gap-2 border px-3 font-semibold transition duration-100 select-none active:scale-95 disabled:opacity-40 ${buttonHeight} ${
             screenAsleep
               ? 'border-sky-400/45 bg-sky-950/45 text-sky-100'
               : 'border-slate-700/80 bg-slate-900 text-slate-100 hover:bg-slate-800/90'
           }`}
         >
           {pendingAction === 'standby' ? (
-            <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+            <Loader2 className={`${iconSize} animate-spin`} aria-hidden="true" />
           ) : (
-            <MonitorOff className="h-5 w-5 text-sky-300" aria-hidden="true" />
+            <MonitorOff className={`${iconSize} text-sky-300`} aria-hidden="true" />
           )}
           Reposo TV
         </button>
@@ -138,16 +147,16 @@ export function PowerBar({ disabled, screenAsleep, pendingAction, onStandby, onW
           disabled={disabled || isBusy}
           aria-label="Despertar pantalla del televisor"
           onClick={onWake}
-          className={`flex min-h-16 touch-manipulation items-center justify-center gap-2 rounded-2xl border px-3 text-sm font-semibold transition duration-100 select-none active:scale-95 disabled:opacity-40 ${
+          className={`flex touch-manipulation items-center justify-center gap-2 border px-3 font-semibold transition duration-100 select-none active:scale-95 disabled:opacity-40 ${buttonHeight} ${
             screenAsleep
               ? 'border-emerald-400/55 bg-emerald-950/50 text-emerald-100 hover:bg-emerald-950/70'
               : 'border-slate-700/80 bg-slate-900 text-slate-100 hover:bg-slate-800/90'
           }`}
         >
           {pendingAction === 'wake' ? (
-            <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+            <Loader2 className={`${iconSize} animate-spin`} aria-hidden="true" />
           ) : (
-            <Monitor className="h-5 w-5 text-emerald-300" aria-hidden="true" />
+            <Monitor className={`${iconSize} text-emerald-300`} aria-hidden="true" />
           )}
           Despertar
         </button>

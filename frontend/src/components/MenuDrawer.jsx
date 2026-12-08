@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { ApiError, fetchAudioOutputs, selectAudioOutput } from '../api/client.js';
+import { PowerBar } from './PowerBar.jsx';
 import {
   DEFAULT_DIM_PERCENT,
   MAX_BLUR_PX,
@@ -36,12 +37,16 @@ export function MenuDrawer({
   isOpen,
   isOffline,
   pinRequired,
+  screenAsleep,
+  pendingPowerAction,
   wallpaper,
   isBusy,
   isOpeningBrowser,
   onClose,
   onWallpaperChange,
   onOpenBrowser,
+  onStandby,
+  onWake,
   onLock,
   onRequestPower,
   onAuthError,
@@ -312,6 +317,15 @@ export function MenuDrawer({
               </div>
             </button>
           </section>
+
+          <PowerBar
+            compact
+            disabled={isOffline}
+            screenAsleep={screenAsleep}
+            pendingAction={pendingPowerAction}
+            onStandby={onStandby}
+            onWake={onWake}
+          />
 
           <section aria-label="Fondo del control" className="space-y-2.5">
             <div className="flex items-center justify-between px-1">

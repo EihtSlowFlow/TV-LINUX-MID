@@ -12,7 +12,7 @@
 | **Proyecto** | `linux-tv-remote` |
 | **Fase / Issue** | `Fase 3E — Búsqueda rápida multiplataforma con selector (POST /api/apps/{app_id}/search)` |
 | **Rama** | `main` |
-| **Último commit** | `46836f8 — fix: prevent mobile wallpaper stretching on scroll by using fixed lvh container and disabling overscroll` (layout adaptable 2 columnas para tablet sin commitear) |
+| **Último commit** | `e35f44d — feat: add wide viewport layout with simultaneous control and touchpad columns for tablets` (compactación de layout + `Pantalla` movida a `☰` sin commitear) |
 | **Fecha de cierre** | `2026-12-07 22:02` |
 | **Autor / Agente** | `Antigravity` |
 | **Estado global** | `🟢 Completada (validación local en verde; pendiente prueba en vivo en televisor)` |
@@ -73,7 +73,7 @@ Referencia: solicitud del usuario (`Motor Psico [Spotify]`) + skill `lan-securit
 
 | Verificación | Comando / Método | Resultado |
 |---|---|---|
-| Build frontend PWA | `cd frontend && npm run build` | ✅ `372ms` (`9` entradas precacheadas, `349.18 KiB`, `"orientation":"any"`) |
+| Build frontend PWA | `cd frontend && npm run build` | ✅ `371ms` (`9` entradas precacheadas, `349.54 KiB`, `"orientation":"any"`) |
 | Tests backend (`pytest`) | `cd backend && .venv/bin/pytest -q` | ✅ `168 passed, 1 warning in 1.97s` (+20 tests) |
 | Prueba real en `televisor` (Linux Mint XFCE) | Búsqueda con tildes/espacios en Spotify/YouTube/Crunchyroll/Netflix + notificación de inicio + auto-login tras `reboot` | ⏳ Pendiente de prueba del usuario |
 
@@ -112,7 +112,8 @@ Referencia: solicitud del usuario (`Motor Psico [Spotify]`) + skill `lan-securit
 | `2026-12-07` | `Antigravity` | Reemplazo de `<select>` nativo por dropdown oscuro *in situ* en `SearchBar.jsx` | `654c9c8` |
 | `2026-12-07` | `Antigravity` | Fondo personalizado por celular (`wallpaper.js` + `☰ → Fondo del control` con presets, foto comprimida, oscuridad y desenfoque) | `3e4bb73` |
 | `2026-12-07` | `Antigravity` | Fix estiramiento de wallpaper al scrollear en móvil (`h-lvh` fijo + `overscroll-behavior: none` en `html`/`body`) — confirmado en vivo por el usuario | `46836f8` |
-| `2026-12-07` | `Antigravity` | Layout adaptable 2 columnas para tablet (`≥ 768 px`, `useIsWideViewport`) y `orientation: 'any'` en PWA | Sin commit (`HEAD: 46836f8`) |
+| `2026-12-07` | `Antigravity` | Layout adaptable 2 columnas para tablet (`≥ 768 px`, `useIsWideViewport`) y `orientation: 'any'` en PWA | `e35f44d` |
+| `2026-12-07` | `Antigravity` | `Pantalla` (`Reposo TV`/`Despertar`) movida dentro de `☰` debajo de `Navegador TV` y espaciado compacto sin `justify-between` | Sin commit (`HEAD: e35f44d`) |
 
 ---
 

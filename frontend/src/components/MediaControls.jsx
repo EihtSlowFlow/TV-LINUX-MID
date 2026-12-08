@@ -91,8 +91,8 @@ export function MediaControls({
   }
 
   return (
-    <section aria-label="Control multimedia" className="space-y-4">
-      <div className="space-y-2.5">
+    <section aria-label="Control multimedia" className="space-y-3">
+      <div className="space-y-2">
         <h2 className="px-1 text-xs font-semibold tracking-wider text-slate-400 uppercase">
           Reproducción
         </h2>
@@ -132,7 +132,7 @@ export function MediaControls({
         </div>
       </div>
 
-      <div className="space-y-2.5">
+      <div className="space-y-2">
         <div className="flex items-center justify-between px-1">
           <h2 className="text-xs font-semibold tracking-wider text-slate-400 uppercase">
             Volumen

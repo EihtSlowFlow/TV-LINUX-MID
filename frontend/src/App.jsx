@@ -25,7 +25,7 @@ import { AppGrid } from './components/AppGrid.jsx';
 import { MediaControls } from './components/MediaControls.jsx';
 import { MenuDrawer } from './components/MenuDrawer.jsx';
 import { PinModal } from './components/PinModal.jsx';
-import { PowerBar, PowerConfirmModal } from './components/PowerBar.jsx';
+import { PowerConfirmModal } from './components/PowerBar.jsx';
 import { SearchBar } from './components/SearchBar.jsx';
 import { TouchpadPanel } from './components/TouchpadPanel.jsx';
 import { getPresetBackground, loadWallpaper, saveWallpaper } from './utils/wallpaper.js';
@@ -537,7 +537,7 @@ export default function App() {
         )}
       </div>
 
-      <div className="relative z-10 mx-auto flex min-h-dvh w-full max-w-md flex-col px-4 py-4 md:max-w-4xl md:px-6 md:py-5 lg:max-w-5xl">
+      <div className="relative z-10 mx-auto flex min-h-dvh w-full max-w-md flex-col px-4 py-3 md:max-w-4xl md:px-6 md:py-5 lg:max-w-5xl">
         <header className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <button
@@ -637,15 +637,15 @@ export default function App() {
         <main
           className={
             isWideViewport
-              ? 'grid flex-1 grid-cols-2 items-stretch gap-5 pb-2 lg:gap-7'
-              : 'flex flex-1 flex-col justify-between gap-4 pb-1'
+              ? 'grid grid-cols-2 items-stretch gap-5 pb-2 lg:gap-7'
+              : 'flex flex-1 flex-col gap-3.5 pb-2'
           }
         >
           {(isWideViewport || activeTab === 'remote') && (
             <div
               className={
                 isWideViewport
-                  ? 'flex flex-col justify-between gap-4 rounded-3xl border border-slate-800/70 bg-slate-950/45 p-3.5 backdrop-blur-[2px] lg:p-5'
+                  ? 'flex flex-col gap-4 rounded-3xl border border-slate-800/70 bg-slate-950/45 p-3.5 backdrop-blur-[2px] lg:p-5'
                   : 'contents'
               }
             >
@@ -701,14 +701,6 @@ export default function App() {
                   })
                 }
               />
-
-              <PowerBar
-                disabled={isOffline}
-                screenAsleep={screenAsleep}
-                pendingAction={pendingPowerAction}
-                onStandby={handleStandby}
-                onWake={handleWake}
-              />
             </div>
           )}
 
@@ -742,12 +734,16 @@ export default function App() {
         isOpen={isMenuOpen && !isPinModalOpen}
         isOffline={isOffline}
         pinRequired={pinRequired}
+        screenAsleep={screenAsleep}
+        pendingPowerAction={pendingPowerAction}
         wallpaper={wallpaper}
         isBusy={pendingPowerAction !== null}
         isOpeningBrowser={isOpeningBrowser}
         onClose={() => setIsMenuOpen(false)}
         onWallpaperChange={handleWallpaperChange}
         onOpenBrowser={handleOpenBrowser}
+        onStandby={handleStandby}
+        onWake={handleWake}
         onLock={handleLock}
         onRequestPower={(target) => setConfirmPowerTarget(target)}
         onAuthError={handleAuthApiError}
