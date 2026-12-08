@@ -4,16 +4,26 @@ import {
   Check,
   Globe,
   Headphones,
+  ImagePlus,
   Loader2,
   Lock,
   Moon,
   Power,
   RefreshCw,
   Speaker,
+  Trash2,
   Tv,
   X,
 } from 'lucide-react';
 import { ApiError, fetchAudioOutputs, selectAudioOutput } from '../api/client.js';
+import {
+  DEFAULT_DIM_PERCENT,
+  MAX_BLUR_PX,
+  MAX_DIM_PERCENT,
+  MIN_DIM_PERCENT,
+  WALLPAPER_PRESETS,
+  compressWallpaperFile,
+} from '../utils/wallpaper.js';
 
 function OutputIcon({ kind, className }) {
   if (kind === 'hdmi') return <Tv className={className} aria-hidden="true" />;
@@ -26,9 +36,11 @@ export function MenuDrawer({
   isOpen,
   isOffline,
   pinRequired,
+  wallpaper,
   isBusy,
   isOpeningBrowser,
   onClose,
+  onWallpaperChange,
   onOpenBrowser,
   onLock,
   onRequestPower,
@@ -40,7 +52,9 @@ export function MenuDrawer({
   const [isLoadingAudio, setIsLoadingAudio] = useState(false);
   const [audioError, setAudioError] = useState(null);
   const [switchingId, setSwitchingId] = useState(null);
+  const [isProcessingImage, setIsProcessingImage] = useState(false);
   const closeButtonRef = useRef(null);
+  const fileInputRef = useRef(null);
 
   const loadAudioOutputs = useCallback(async () => {
     if (isOffline) return;
@@ -106,6 +120,32 @@ export function MenuDrawer({
       await loadAudioOutputs();
     } finally {
       setSwitchingId(null);
+    }
+  }
+
+  async function handleImagePicked(event) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || isProcessingImage) return;
+
+    setIsProcessingImage(true);
+    try {
+      const dataUrl = await compressWallpaperFile(file);
+      const saved = onWallpaperChange({
+        ...wallpaper,
+        dataUrl,
+        dim: wallpaper.dataUrl ? wallpaper.dim : DEFAULT_DIM_PERCENT,
+      });
+      if (!saved) {
+        onNotify('Imagen demasiado grande para este navegador', 'error');
+        return;
+      }
+      onHaptic?.();
+      onNotify('Fondo actualizado', 'success');
+    } catch {
+      onNotify('No se pudo cargar esa imagen', 'error');
+    } finally {
+      setIsProcessingImage(false);
     }
   }
 
@@ -271,6 +311,142 @@ export function MenuDrawer({
                 </p>
               </div>
             </button>
+          </section>
+
+          <section aria-label="Fondo del control" className="space-y-2.5">
+            <div className="flex items-center justify-between px-1">
+              <h3 className="text-xs font-semibold tracking-wider text-slate-400 uppercase">
+                Fondo del control
+              </h3>
+              <span className="text-[10px] text-slate-500">Solo este celular</span>
+            </div>
+
+            <div className="grid grid-cols-4 gap-2">
+              {WALLPAPER_PRESETS.map((preset) => {
+                const isSelected = !wallpaper.dataUrl && wallpaper.presetId === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => {
+                      onWallpaperChange({ ...wallpaper, presetId: preset.id, dataUrl: null });
+                      onHaptic?.();
+                    }}
+                    className={`flex flex-col items-center gap-1 rounded-xl border p-1.5 transition select-none active:scale-95 ${
+                      isSelected
+                        ? 'border-sky-400/70 bg-slate-800 text-white'
+                        : 'border-slate-800 bg-slate-900/80 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      style={{ background: preset.swatch }}
+                      className="h-6 w-full rounded-lg border border-white/10"
+                    />
+                    <span className="text-[10px] font-semibold">{preset.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handleImagePicked}
+              className="hidden"
+            />
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={isProcessingImage}
+                onClick={() => fileInputRef.current?.click()}
+                className="flex min-h-11 flex-1 touch-manipulation items-center justify-center gap-2 rounded-xl border border-slate-700/80 bg-slate-900 px-3 text-xs font-semibold text-slate-100 transition select-none hover:bg-slate-800 active:scale-95 disabled:opacity-50"
+              >
+                {isProcessingImage ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <ImagePlus className="h-4 w-4 text-sky-300" aria-hidden="true" />
+                )}
+                {wallpaper.dataUrl ? 'Cambiar foto' : 'Elegir foto'}
+              </button>
+
+              {wallpaper.dataUrl && (
+                <button
+                  type="button"
+                  aria-label="Quitar foto de fondo"
+                  onClick={() => {
+                    onWallpaperChange({ ...wallpaper, dataUrl: null, blur: 0 });
+                    onHaptic?.();
+                    onNotify('Fondo restaurado', 'success');
+                  }}
+                  className="flex min-h-11 touch-manipulation items-center justify-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 px-3 text-xs font-semibold text-rose-300 transition select-none hover:bg-rose-950/40 active:scale-95"
+                >
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  Quitar
+                </button>
+              )}
+            </div>
+
+            {wallpaper.dataUrl && (
+              <div className="space-y-2.5 rounded-2xl border border-slate-800 bg-slate-900/70 p-3">
+                <div className="relative h-14 overflow-hidden rounded-xl border border-slate-700/70">
+                  <img
+                    src={wallpaper.dataUrl}
+                    alt=""
+                    aria-hidden="true"
+                    style={{
+                      filter: wallpaper.blur > 0 ? `blur(${wallpaper.blur}px)` : undefined,
+                      transform: wallpaper.blur > 0 ? 'scale(1.12)' : undefined,
+                    }}
+                    className="h-full w-full object-cover"
+                  />
+                  <div
+                    aria-hidden="true"
+                    style={{ backgroundColor: `rgba(2, 6, 23, ${wallpaper.dim / 100})` }}
+                    className="absolute inset-0 flex items-center justify-center"
+                  >
+                    <span className="text-[11px] font-semibold text-slate-100">Vista previa</span>
+                  </div>
+                </div>
+
+                <label className="block space-y-1">
+                  <div className="flex justify-between text-[11px] text-slate-300">
+                    <span>Oscuridad</span>
+                    <span className="font-mono text-slate-400">{wallpaper.dim}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={MIN_DIM_PERCENT}
+                    max={MAX_DIM_PERCENT}
+                    value={wallpaper.dim}
+                    onChange={(event) =>
+                      onWallpaperChange({ ...wallpaper, dim: Number(event.target.value) })
+                    }
+                    className="h-1.5 w-full cursor-pointer accent-sky-400"
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <div className="flex justify-between text-[11px] text-slate-300">
+                    <span>Desenfoque</span>
+                    <span className="font-mono text-slate-400">{wallpaper.blur} px</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={MAX_BLUR_PX}
+                    value={wallpaper.blur}
+                    onChange={(event) =>
+                      onWallpaperChange({ ...wallpaper, blur: Number(event.target.value) })
+                    }
+                    className="h-1.5 w-full cursor-pointer accent-sky-400"
+                  />
+                </label>
+              </div>
+            )}
           </section>
 
           {pinRequired && (

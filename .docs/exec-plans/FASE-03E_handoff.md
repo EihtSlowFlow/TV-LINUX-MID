@@ -12,7 +12,7 @@
 | **Proyecto** | `linux-tv-remote` |
 | **Fase / Issue** | `Fase 3E — Búsqueda rápida multiplataforma con selector (POST /api/apps/{app_id}/search)` |
 | **Rama** | `main` |
-| **Último commit** | `4bc7a9e — feat: add cross-platform search support via POST /api/apps/{app_id}/search and SearchBar component` (polish de dropdown oscuro *in situ* en `SearchBar.jsx` sin commitear) |
+| **Último commit** | `654c9c8 — refactor: replace native select with custom dark dropdown in SearchBar component` (fondo personalizado en `frontend/` sin commitear) |
 | **Fecha de cierre** | `2026-12-07 22:02` |
 | **Autor / Agente** | `Antigravity` |
 | **Estado global** | `🟢 Completada (validación local en verde; pendiente prueba en vivo en televisor)` |
@@ -47,6 +47,7 @@ Referencia: solicitud del usuario (`Motor Psico [Spotify]`) + skill `lan-securit
 | `Frontend API` | `frontend/src/api/client.js` | Modificado | Agrega `searchApp(appId, query)` |
 | `Frontend UI` | `frontend/src/components/SearchBar.jsx` | Nuevo | Barra compacta de búsqueda con dropdown oscuro *in situ* (`role="listbox"` / `role="option"`, reemplaza `<select>` nativo móvil), indicador de color, `Check`, spinner `Loader2`, limpieza y `blur()` al buscar |
 | `Frontend UI` | `frontend/src/App.jsx` | Modificado | Integra `<SearchBar />` arriba de `<AppGrid />` en la pestaña **Control** con estado `isSearchingApp` |
+| `Frontend UI` | `frontend/src/utils/wallpaper.js`, `MenuDrawer.jsx`, `App.jsx` | Nuevo / Modificado | Fondo personalizado 100 % cliente (`localStorage`): 4 presets oscuros (`Negro`, `Noche`, `Cine`, `Bosque`), selector de foto comprimida en `<canvas>` (`JPEG` ≤ `1280 px`), renderizado seguro con `<img>` (sin CSS `url(...)`), vista previa y sliders de oscuridad (`35–88 %`) y desenfoque (`0–12 px`) |
 | `Test` | `backend/tests/{test_apps,test_linux_ctrl,test_auth}.py` | Modificado | +20 tests: encoding Spotify/YouTube/Crunchyroll/Netflix (`%20`, UTF-8 tildes/`ñ`, `/`, `&`, `#`), `404`, `400` sin `search_url`, `422` queries inválidas, wake desde standby, validación de plantillas `search_url` y protección `TV_REMOTE_PIN` |
 | `Docs` | `.docs/architecture.md`, `README.md` | Modificado | Documenta `POST /api/apps/{app_id}/search`, `SearchBar.jsx` y `search_url` |
 
@@ -71,7 +72,7 @@ Referencia: solicitud del usuario (`Motor Psico [Spotify]`) + skill `lan-securit
 
 | Verificación | Comando / Método | Resultado |
 |---|---|---|
-| Build frontend PWA | `cd frontend && npm run build` | ✅ `671ms` (`9` entradas precacheadas, `335.49 KiB`) |
+| Build frontend PWA | `cd frontend && npm run build` | ✅ `607ms` (`9` entradas precacheadas, `346.46 KiB`) |
 | Tests backend (`pytest`) | `cd backend && .venv/bin/pytest -q` | ✅ `168 passed, 1 warning in 1.97s` (+20 tests) |
 | Prueba real en `televisor` (Linux Mint XFCE) | Búsqueda con tildes/espacios en Spotify/YouTube/Crunchyroll/Netflix + notificación de inicio + auto-login tras `reboot` | ⏳ Pendiente de prueba del usuario |
 
@@ -107,7 +108,8 @@ Referencia: solicitud del usuario (`Motor Psico [Spotify]`) + skill `lan-securit
 | `2026-12-07` | `Antigravity` | Fase 3D: menú `☰`, selector audio HDMI, navegador completo, *long-press* volumen (148/148) | `e1079eb` |
 | `2026-12-07` | `Antigravity` | Limpieza de `test_media.py` + notificación nativa de inicio `notify-send` en `start-session.sh` | `b55460b` |
 | `2026-12-07` | `Antigravity` | Fase 3E: búsqueda rápida multiplataforma con combo (`POST /api/apps/{app_id}/search`, `SearchBar.jsx`, 168/168) | `4bc7a9e` |
-| `2026-12-07` | `Antigravity` | Reemplazo de `<select>` nativo por dropdown oscuro *in situ* en `SearchBar.jsx` | Sin commit (`HEAD: 4bc7a9e`) |
+| `2026-12-07` | `Antigravity` | Reemplazo de `<select>` nativo por dropdown oscuro *in situ* en `SearchBar.jsx` | `654c9c8` |
+| `2026-12-07` | `Antigravity` | Fondo personalizado por celular (`wallpaper.js` + `☰ → Fondo del control` con presets, foto comprimida, oscuridad y desenfoque) | Sin commit (`HEAD: 654c9c8`) |
 
 ---
 

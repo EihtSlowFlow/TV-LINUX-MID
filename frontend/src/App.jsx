@@ -28,6 +28,7 @@ import { PinModal } from './components/PinModal.jsx';
 import { PowerBar, PowerConfirmModal } from './components/PowerBar.jsx';
 import { SearchBar } from './components/SearchBar.jsx';
 import { TouchpadPanel } from './components/TouchpadPanel.jsx';
+import { getPresetBackground, loadWallpaper, saveWallpaper } from './utils/wallpaper.js';
 
 const HEALTH_POLL_INTERVAL_MS = 30000;
 const FEEDBACK_DURATION_MS = 2200;
@@ -86,6 +87,7 @@ export default function App() {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [confirmPowerTarget, setConfirmPowerTarget] = useState(null);
   const [isOpeningBrowser, setIsOpeningBrowser] = useState(false);
+  const [wallpaper, setWallpaper] = useState(() => loadWallpaper());
   const [connectionStatus, setConnectionStatus] = useState('checking');
   const [pinRequired, setPinRequired] = useState(false);
   const [isPinModalOpen, setIsPinModalOpen] = useState(false);
@@ -211,6 +213,14 @@ export default function App() {
     },
     [loadApps, showFeedback],
   );
+
+  const handleWallpaperChange = useCallback((nextConfig) => {
+    const saved = saveWallpaper(nextConfig);
+    if (saved) {
+      setWallpaper(nextConfig);
+    }
+    return saved;
+  }, []);
 
   const handleLock = useCallback(() => {
     clearStoredPin();
@@ -473,9 +483,33 @@ export default function App() {
   const statusMeta = STATUS_META[connectionStatus];
   const controlsDisabled = isOffline || pendingPowerAction !== null;
 
+  const hasCustomPhoto = Boolean(wallpaper.dataUrl);
+  const presetBackground = hasCustomPhoto ? undefined : getPresetBackground(wallpaper.presetId);
+
   return (
-    <div className="min-h-dvh bg-slate-950 text-slate-100">
-      <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col px-4 py-4">
+    <div
+      style={presetBackground ? { background: presetBackground } : undefined}
+      className="relative min-h-dvh bg-slate-950 text-slate-100"
+    >
+      {hasCustomPhoto && (
+        <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
+          <img
+            src={wallpaper.dataUrl}
+            alt=""
+            style={{
+              filter: wallpaper.blur > 0 ? `blur(${wallpaper.blur}px)` : undefined,
+              transform: wallpaper.blur > 0 ? 'scale(1.06)' : undefined,
+            }}
+            className="h-full w-full object-cover"
+          />
+          <div
+            style={{ backgroundColor: `rgba(2, 6, 23, ${wallpaper.dim / 100})` }}
+            className="absolute inset-0"
+          />
+        </div>
+      )}
+
+      <div className="relative z-10 mx-auto flex min-h-dvh w-full max-w-md flex-col px-4 py-4">
         <header className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <button
@@ -651,9 +685,11 @@ export default function App() {
         isOpen={isMenuOpen && !isPinModalOpen}
         isOffline={isOffline}
         pinRequired={pinRequired}
+        wallpaper={wallpaper}
         isBusy={pendingPowerAction !== null}
         isOpeningBrowser={isOpeningBrowser}
         onClose={() => setIsMenuOpen(false)}
+        onWallpaperChange={handleWallpaperChange}
         onOpenBrowser={handleOpenBrowser}
         onLock={handleLock}
         onRequestPower={(target) => setConfirmPowerTarget(target)}
