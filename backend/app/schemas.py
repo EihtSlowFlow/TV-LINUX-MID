@@ -54,18 +54,41 @@ def validate_browser_bin(value: str) -> str:
     return value
 
 
+def validate_search_url_template(value: str | None) -> str | None:
+    """Validate an optional http(s) search URL template containing a single {query} token."""
+    if value is None:
+        return None
+    if not value or _contains_whitespace_or_control(value):
+        raise ValueError("search_url must contain no whitespace or control characters")
+    if value.count("{query}") != 1:
+        raise ValueError("search_url must contain exactly one '{query}' placeholder")
+    parsed = urlparse(value)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError("search_url must start with http:// or https:// and include a host")
+    if "{" in parsed.netloc or "}" in parsed.netloc:
+        raise ValueError("search_url must not place '{query}' inside the hostname")
+    validate_http_url(value.replace("{query}", "sample", 1))
+    return value
+
+
 class AppEntry(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*$", max_length=64)
     name: str = Field(min_length=1, max_length=100)
     url: str
+    search_url: str | None = None
     color: str = Field(pattern=r"^#[0-9A-Fa-f]{6}$")
 
     @field_validator("url")
     @classmethod
     def check_url(cls, value: str) -> str:
         return validate_http_url(value)
+
+    @field_validator("search_url")
+    @classmethod
+    def check_search_url(cls, value: str | None) -> str | None:
+        return validate_search_url_template(value)
 
 
 class AppsConfig(BaseModel):
@@ -123,6 +146,28 @@ class AppsListResponse(BaseModel):
 class LaunchAppResponse(BaseModel):
     status: Literal["launched", "focused", "already_running"] = "launched"
     app_id: str
+
+
+class AppSearchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    query: str = Field(min_length=1, max_length=MAX_TYPE_TEXT_LENGTH)
+
+    @field_validator("query")
+    @classmethod
+    def check_query(cls, value: str) -> str:
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+            raise ValueError("query must not contain control characters")
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("query must not be blank")
+        return cleaned
+
+
+class SearchAppResponse(BaseModel):
+    status: Literal["launched"] = "launched"
+    app_id: str
+    query: str
 
 
 class VolumeRequest(BaseModel):

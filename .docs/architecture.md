@@ -15,7 +15,7 @@
 - `backend/config/apps.json`: User-editable list of streaming platforms and browser settings.
 - `backend/tests/`: Automated `pytest` suite with mocked `subprocess` calls.
 - `frontend/src/api/client.js`: Centralized `fetch` client targeting `/api/*`.
-- `frontend/src/components/`: Mobile-first remote UI (`AppGrid.jsx`, `MediaControls.jsx`, `PowerBar.jsx`, `TouchpadPanel.jsx`, `MenuDrawer.jsx`, `PinModal.jsx`).
+- `frontend/src/components/`: Mobile-first remote UI (`AppGrid.jsx`, `SearchBar.jsx`, `MediaControls.jsx`, `PowerBar.jsx`, `TouchpadPanel.jsx`, `MenuDrawer.jsx`, `PinModal.jsx`).
 - `deploy/`: `tv-remote.service` (`systemd --user`), `start-session.sh` (XDG autostart session env sync), and `install.sh` (with `--check` diagnostics).
 
 ## Runtime modes
@@ -30,6 +30,7 @@
 | `POST /api/auth/verify` | Validate PIN candidate (`{"pin": "..."}`, rate-limited) | Constant-time `secrets.compare_digest` (`401`/`429`) |
 | `GET /api/apps` | List configured platforms, `active_app_id`, and `screen_asleep` | Reads `backend/config/apps.json` (+ `pgrep -f <profile_dir>` when an app is marked active) |
 | `POST /api/apps/{app_id}` | Focus active platform if still alive, or switch fullscreen (`?force=true` restarts) | `pgrep -f` + best-effort `xdotool`/`kdotool`, or `pkill -f <profile_dir>` + `Popen([browser, --user-data-dir, --app, --start-fullscreen])` |
+| `POST /api/apps/{app_id}/search` | Open allowlisted `search_url` template directly with percent-encoded `query` (`{"query": "..."}`) | `pkill -f <profile_dir>` + `Popen([browser, --user-data-dir, --app=<encoded_search_url>, --start-fullscreen])` |
 | `POST /api/media/play-pause` | Toggle playback | `playerctl play-pause` |
 | `POST /api/media/next` | Next track/episode | `playerctl next` |
 | `POST /api/media/prev` | Previous track/episode | `playerctl previous` |

@@ -8,6 +8,7 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
+from urllib.parse import quote
 
 from pydantic import ValidationError
 
@@ -17,6 +18,7 @@ from app.schemas import (
     ALLOWED_VOLUME_DELTAS,
     MAX_POINTER_DELTA,
     MAX_SCROLL_TICKS,
+    MAX_TYPE_TEXT_LENGTH,
     AppEntry,
     AppsConfig,
     AudioOutput,
@@ -24,6 +26,7 @@ from app.schemas import (
     validate_browser_bin,
     validate_http_url,
     validate_input_text,
+    validate_search_url_template,
 )
 
 logger = logging.getLogger(__name__)
@@ -425,6 +428,45 @@ def activate_platform(
     with _state_lock:
         _active_app_id = app_entry.id
     return "launched"
+
+
+def build_search_url(search_url_template: str, query: str) -> str:
+    """Safely encode query into an allowlisted search URL template (works in path or query)."""
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in query):
+        raise ValueError("query must not contain control characters")
+    cleaned = query.strip()
+    if not cleaned or len(cleaned) > MAX_TYPE_TEXT_LENGTH:
+        raise ValueError("query must be non-empty and within length bounds")
+
+    validated_template = validate_search_url_template(search_url_template)
+    assert validated_template is not None
+    # Percent-encode spaces as %20 (and slash/ampersand/hash) for both path and query templates
+    encoded_query = quote(cleaned, safe="")
+    return validate_http_url(validated_template.replace("{query}", encoded_query, 1))
+
+
+def search_platform(config: AppsConfig, app_entry: AppEntry, query: str) -> str:
+    """Open the allowlisted platform search results page directly in fullscreen app mode."""
+    global _active_app_id, _screen_asleep
+
+    if app_entry.search_url is None:
+        raise ValueError(f"Search is not configured for {app_entry.id}")
+
+    cleaned = query.strip()
+    target_url = build_search_url(app_entry.search_url, cleaned)
+
+    with _state_lock:
+        was_asleep = _screen_asleep
+        _active_app_id = None
+
+    if was_asleep and _try_wake_display_best_effort():
+        with _state_lock:
+            _screen_asleep = False
+
+    open_platform(config.browser_bin, config.profile_dir, target_url)
+    with _state_lock:
+        _active_app_id = app_entry.id
+    return cleaned
 
 
 def open_browser_full(config_path: Path | None = None) -> None:

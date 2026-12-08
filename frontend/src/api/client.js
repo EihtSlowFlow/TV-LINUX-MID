@@ -146,6 +146,10 @@ export function launchApp(appId, { force = false } = {}) {
   return postAction(`/apps/${encodeURIComponent(appId)}${query}`);
 }
 
+export function searchApp(appId, query) {
+  return postAction(`/apps/${encodeURIComponent(appId)}/search`, { query });
+}
+
 export function mediaPlayPause() {
   return postAction('/media/play-pause');
 }

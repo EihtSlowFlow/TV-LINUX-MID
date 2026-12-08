@@ -14,6 +14,7 @@ import {
   mediaPrev,
   openFullBrowser,
   poweroffSystem,
+  searchApp,
   setStoredPin,
   standbyDisplay,
   suspendSystem,
@@ -25,6 +26,7 @@ import { MediaControls } from './components/MediaControls.jsx';
 import { MenuDrawer } from './components/MenuDrawer.jsx';
 import { PinModal } from './components/PinModal.jsx';
 import { PowerBar, PowerConfirmModal } from './components/PowerBar.jsx';
+import { SearchBar } from './components/SearchBar.jsx';
 import { TouchpadPanel } from './components/TouchpadPanel.jsx';
 
 const HEALTH_POLL_INTERVAL_MS = 30000;
@@ -95,6 +97,7 @@ export default function App() {
   const [activeAppId, setActiveAppId] = useState(null);
   const [screenAsleep, setScreenAsleep] = useState(false);
   const [launchingAppId, setLaunchingAppId] = useState(null);
+  const [isSearchingApp, setIsSearchingApp] = useState(false);
   const [pendingPowerAction, setPendingPowerAction] = useState(null);
   const [feedback, setFeedback] = useState(null);
 
@@ -352,6 +355,26 @@ export default function App() {
     [launchingAppId, runCommand],
   );
 
+  const handleSearchApp = useCallback(
+    async (entry, query) => {
+      if (isSearchingApp || launchingAppId !== null) return false;
+      setIsSearchingApp(true);
+      try {
+        return await runCommand(() => searchApp(entry.id, query), {
+          successMessage: `Buscando en ${entry.name}: ${query}`,
+          errorMessage: `No se pudo buscar en ${entry.name}`,
+          onSuccess: () => {
+            setActiveAppId(entry.id);
+            setScreenAsleep(false);
+          },
+        });
+      } finally {
+        setIsSearchingApp(false);
+      }
+    },
+    [isSearchingApp, launchingAppId, runCommand],
+  );
+
   const handleOpenBrowser = useCallback(async () => {
     if (isOpeningBrowser) return;
     setIsOpeningBrowser(true);
@@ -550,10 +573,17 @@ export default function App() {
         <main className="flex flex-1 flex-col justify-between gap-4 pb-1">
           {activeTab === 'remote' ? (
             <>
+              <SearchBar
+                apps={apps}
+                disabled={controlsDisabled || launchingAppId !== null}
+                isSearching={isSearchingApp}
+                onSearch={handleSearchApp}
+              />
+
               <AppGrid
                 apps={apps}
                 isLoading={isLoadingApps}
-                isOffline={controlsDisabled}
+                isOffline={controlsDisabled || isSearchingApp}
                 activeAppId={activeAppId}
                 launchingAppId={launchingAppId}
                 loadError={appsLoadError}

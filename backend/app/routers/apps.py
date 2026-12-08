@@ -1,7 +1,12 @@
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.auth import require_pin
-from app.schemas import AppsListResponse, LaunchAppResponse
+from app.schemas import (
+    AppSearchRequest,
+    AppsListResponse,
+    LaunchAppResponse,
+    SearchAppResponse,
+)
 from app.services import linux_ctrl
 
 router = APIRouter(prefix="/api/apps", tags=["apps"], dependencies=[Depends(require_pin)])
@@ -27,3 +32,15 @@ def launch_app(app_id: str, force: bool = False) -> LaunchAppResponse:
         raise HTTPException(status_code=404, detail="App not found")
     outcome = linux_ctrl.activate_platform(config, app_entry, force=force)
     return LaunchAppResponse(status=outcome, app_id=app_entry.id)
+
+
+@router.post("/{app_id}/search", response_model=SearchAppResponse)
+def search_app(app_id: str, payload: AppSearchRequest) -> SearchAppResponse:
+    config = linux_ctrl.load_apps_config()
+    app_entry = next((entry for entry in config.apps if entry.id == app_id), None)
+    if app_entry is None:
+        raise HTTPException(status_code=404, detail="App not found")
+    if app_entry.search_url is None:
+        raise HTTPException(status_code=400, detail="Search is not configured for this app")
+    cleaned = linux_ctrl.search_platform(config, app_entry, payload.query)
+    return SearchAppResponse(app_id=app_entry.id, query=cleaned)

@@ -230,3 +230,34 @@ def test_focus_platform_stops_probing_missing_kdotool_and_falls_back_to_xwayland
     # Missing kdotool must only be attempted once before moving on to XWayland fallback
     assert sum(1 for cmd in seen if cmd[0] == "kdotool") == 1
 
+
+@pytest.mark.parametrize(
+    "bad_template",
+    [
+        "https://www.youtube.com/results",
+        "https://www.youtube.com/results?q={query}&x={query}",
+        "https://{query}.evil.example/search",
+        "javascript:alert('{query}')",
+        "https://example.com/search?q={query} bad",
+    ],
+)
+def test_load_apps_config_rejects_invalid_search_url(tmp_path: Path, bad_template: str) -> None:
+    config_file = _write_config(
+        tmp_path,
+        {
+            "browser_bin": "google-chrome",
+            "profile_dir": "~/.tv-profile",
+            "apps": [
+                {
+                    "id": "yt",
+                    "name": "YouTube",
+                    "url": "https://www.youtube.com",
+                    "search_url": bad_template,
+                    "color": "#FF0000",
+                }
+            ],
+        },
+    )
+    with pytest.raises(ConfigError):
+        linux_ctrl.load_apps_config(config_file)
+

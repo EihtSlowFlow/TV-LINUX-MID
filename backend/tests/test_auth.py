@@ -30,6 +30,7 @@ def test_pin_disabled_by_default_and_for_whitespace(
     [
         ("GET", "/api/apps", None),
         ("POST", "/api/apps/netflix", None),
+        ("POST", "/api/apps/youtube/search", {"query": "test"}),
         ("POST", "/api/media/play-pause", None),
         ("POST", "/api/media/volume", {"delta": "+5%"}),
         ("GET", "/api/media/audio-outputs", None),

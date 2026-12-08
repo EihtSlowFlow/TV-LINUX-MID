@@ -6,26 +6,29 @@
       "id": "netflix",
       "name": "Netflix",
       "url": "https://www.netflix.com",
+      "search_url": "https://www.netflix.com/search?q={query}",
       "color": "#E50914"
     },
     {
       "id": "youtube",
       "name": "YouTube",
       "url": "https://www.youtube.com",
+      "search_url": "https://www.youtube.com/results?search_query={query}",
       "color": "#FF0000"
     },
     {
       "id": "crunchyroll",
       "name": "Crunchyroll",
       "url": "https://www.crunchyroll.com",
+      "search_url": "https://www.crunchyroll.com/search?q={query}",
       "color": "#F47521"
     },
     {
       "id": "spotify",
       "name": "Spotify",
       "url": "https://open.spotify.com",
+      "search_url": "https://open.spotify.com/search/{query}",
       "color": "#1DB954"
     }
   ]
 }
-
