@@ -12,7 +12,7 @@
 | **Proyecto** | `linux-tv-remote` |
 | **Fase / Issue** | `Fase 3E — Búsqueda rápida multiplataforma con selector (POST /api/apps/{app_id}/search)` |
 | **Rama** | `main` |
-| **Último commit** | `b55460b — refactor: clean up test_media.py and add desktop start notification` (cambios de Fase 3E sin commitear en el working tree) |
+| **Último commit** | `4bc7a9e — feat: add cross-platform search support via POST /api/apps/{app_id}/search and SearchBar component` (polish de dropdown oscuro *in situ* en `SearchBar.jsx` sin commitear) |
 | **Fecha de cierre** | `2026-12-07 22:02` |
 | **Autor / Agente** | `Antigravity` |
 | **Estado global** | `🟢 Completada (validación local en verde; pendiente prueba en vivo en televisor)` |
@@ -45,7 +45,7 @@ Referencia: solicitud del usuario (`Motor Psico [Spotify]`) + skill `lan-securit
 | `Linux Control` | `backend/app/services/linux_ctrl.py` | Modificado | `build_search_url()` (`urllib.parse.quote(cleaned, safe="")`) y `search_platform()` (despierta DPMS best-effort si estaba en reposo, lanza `--app=<url> --start-fullscreen`, actualiza `_active_app_id`) |
 | `Backend Router` | `backend/app/routers/apps.py` | Modificado | Agrega `POST /api/apps/{app_id}/search` (`404` si no existe, `400` si no tiene `search_url`, hereda `Depends(require_pin)`) |
 | `Frontend API` | `frontend/src/api/client.js` | Modificado | Agrega `searchApp(appId, query)` |
-| `Frontend UI` | `frontend/src/components/SearchBar.jsx` | Nuevo | Barra compacta de búsqueda con `<select>` dinámico de plataformas (`youtube` por defecto), indicador de color, spinner `Loader2`, limpieza y `blur()` al buscar |
+| `Frontend UI` | `frontend/src/components/SearchBar.jsx` | Nuevo | Barra compacta de búsqueda con dropdown oscuro *in situ* (`role="listbox"` / `role="option"`, reemplaza `<select>` nativo móvil), indicador de color, `Check`, spinner `Loader2`, limpieza y `blur()` al buscar |
 | `Frontend UI` | `frontend/src/App.jsx` | Modificado | Integra `<SearchBar />` arriba de `<AppGrid />` en la pestaña **Control** con estado `isSearchingApp` |
 | `Test` | `backend/tests/{test_apps,test_linux_ctrl,test_auth}.py` | Modificado | +20 tests: encoding Spotify/YouTube/Crunchyroll/Netflix (`%20`, UTF-8 tildes/`ñ`, `/`, `&`, `#`), `404`, `400` sin `search_url`, `422` queries inválidas, wake desde standby, validación de plantillas `search_url` y protección `TV_REMOTE_PIN` |
 | `Docs` | `.docs/architecture.md`, `README.md` | Modificado | Documenta `POST /api/apps/{app_id}/search`, `SearchBar.jsx` y `search_url` |
@@ -71,7 +71,7 @@ Referencia: solicitud del usuario (`Motor Psico [Spotify]`) + skill `lan-securit
 
 | Verificación | Comando / Método | Resultado |
 |---|---|---|
-| Build frontend PWA | `cd frontend && npm run build` | ✅ `471ms` (`9` entradas precacheadas, `333.33 KiB`) |
+| Build frontend PWA | `cd frontend && npm run build` | ✅ `671ms` (`9` entradas precacheadas, `335.49 KiB`) |
 | Tests backend (`pytest`) | `cd backend && .venv/bin/pytest -q` | ✅ `168 passed, 1 warning in 1.97s` (+20 tests) |
 | Prueba real en `televisor` (Linux Mint XFCE) | Búsqueda con tildes/espacios en Spotify/YouTube/Crunchyroll/Netflix + notificación de inicio + auto-login tras `reboot` | ⏳ Pendiente de prueba del usuario |
 
@@ -106,7 +106,8 @@ Referencia: solicitud del usuario (`Motor Psico [Spotify]`) + skill `lan-securit
 |---|---|---|---|
 | `2026-12-07` | `Antigravity` | Fase 3D: menú `☰`, selector audio HDMI, navegador completo, *long-press* volumen (148/148) | `e1079eb` |
 | `2026-12-07` | `Antigravity` | Limpieza de `test_media.py` + notificación nativa de inicio `notify-send` en `start-session.sh` | `b55460b` |
-| `2026-12-07` | `Antigravity` | Fase 3E: búsqueda rápida multiplataforma con combo (`POST /api/apps/{app_id}/search`, `SearchBar.jsx`, 168/168) | Sin commit (`HEAD: b55460b`) |
+| `2026-12-07` | `Antigravity` | Fase 3E: búsqueda rápida multiplataforma con combo (`POST /api/apps/{app_id}/search`, `SearchBar.jsx`, 168/168) | `4bc7a9e` |
+| `2026-12-07` | `Antigravity` | Reemplazo de `<select>` nativo por dropdown oscuro *in situ* en `SearchBar.jsx` | Sin commit (`HEAD: 4bc7a9e`) |
 
 ---
 
