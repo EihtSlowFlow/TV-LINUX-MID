@@ -163,7 +163,7 @@ export function MenuDrawer({
         aria-modal="true"
         aria-labelledby="drawer-title"
         onClick={(event) => event.stopPropagation()}
-        className="flex h-full w-full max-w-[320px] flex-col border-r border-slate-800 bg-slate-950 shadow-2xl"
+        className="flex h-full w-full max-w-[320px] flex-col border-r border-slate-800 bg-slate-950 shadow-2xl md:max-w-[380px]"
       >
         <div className="flex items-center justify-between border-b border-slate-800/80 px-4 py-4">
           <div className="flex items-center gap-2.5">

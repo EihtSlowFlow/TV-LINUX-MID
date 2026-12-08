@@ -33,6 +33,29 @@ import { getPresetBackground, loadWallpaper, saveWallpaper } from './utils/wallp
 const HEALTH_POLL_INTERVAL_MS = 30000;
 const FEEDBACK_DURATION_MS = 2200;
 const HAPTIC_DURATION_MS = 25;
+const TABLET_MEDIA_QUERY = '(min-width: 768px)';
+
+function useIsWideViewport() {
+  const [isWide, setIsWide] = useState(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return false;
+    }
+    return window.matchMedia(TABLET_MEDIA_QUERY).matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return undefined;
+    }
+    const mediaQuery = window.matchMedia(TABLET_MEDIA_QUERY);
+    const handleChange = (event) => setIsWide(event.matches);
+    setIsWide(mediaQuery.matches);
+    mediaQuery.addEventListener('change', handleChange);
+    return () => mediaQuery.removeEventListener('change', handleChange);
+  }, []);
+
+  return isWide;
+}
 
 const STATUS_META = {
   online: {
@@ -83,6 +106,7 @@ function formatErrorMessage(error, fallbackMessage) {
 }
 
 export default function App() {
+  const isWideViewport = useIsWideViewport();
   const [activeTab, setActiveTab] = useState('remote');
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [confirmPowerTarget, setConfirmPowerTarget] = useState(null);
@@ -513,7 +537,7 @@ export default function App() {
         )}
       </div>
 
-      <div className="relative z-10 mx-auto flex min-h-dvh w-full max-w-md flex-col px-4 py-4">
+      <div className="relative z-10 mx-auto flex min-h-dvh w-full max-w-md flex-col px-4 py-4 md:max-w-4xl md:px-6 md:py-5 lg:max-w-5xl">
         <header className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <button
@@ -554,46 +578,48 @@ export default function App() {
           </button>
         </header>
 
-        <nav
-          role="tablist"
-          aria-label="Modo del control"
-          className="mt-3 grid grid-cols-2 gap-1.5 rounded-2xl border border-slate-800/90 bg-slate-900/90 p-1"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'remote'}
-            onClick={() => setActiveTab('remote')}
-            className={`inline-flex min-h-10 touch-manipulation items-center justify-center gap-2 rounded-xl text-xs font-semibold transition select-none ${
-              activeTab === 'remote'
-                ? 'bg-slate-700/90 text-white shadow-xs'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
+        {!isWideViewport && (
+          <nav
+            role="tablist"
+            aria-label="Modo del control"
+            className="mt-3 grid grid-cols-2 gap-1.5 rounded-2xl border border-slate-800/90 bg-slate-900/90 p-1"
           >
-            <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-            Control
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'touchpad'}
-            onClick={() => setActiveTab('touchpad')}
-            className={`inline-flex min-h-10 touch-manipulation items-center justify-center gap-2 rounded-xl text-xs font-semibold transition select-none ${
-              activeTab === 'touchpad'
-                ? 'bg-slate-700/90 text-white shadow-xs'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            <MousePointer2 className="h-4 w-4" aria-hidden="true" />
-            Mouse y teclado
-          </button>
-        </nav>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'remote'}
+              onClick={() => setActiveTab('remote')}
+              className={`inline-flex min-h-10 touch-manipulation items-center justify-center gap-2 rounded-xl text-xs font-semibold transition select-none ${
+                activeTab === 'remote'
+                  ? 'bg-slate-700/90 text-white shadow-xs'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+              Control
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'touchpad'}
+              onClick={() => setActiveTab('touchpad')}
+              className={`inline-flex min-h-10 touch-manipulation items-center justify-center gap-2 rounded-xl text-xs font-semibold transition select-none ${
+                activeTab === 'touchpad'
+                  ? 'bg-slate-700/90 text-white shadow-xs'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <MousePointer2 className="h-4 w-4" aria-hidden="true" />
+              Mouse y teclado
+            </button>
+          </nav>
+        )}
 
         {/* Fixed-height status slot avoids vertical layout shift under the thumb */}
         <div
           role="status"
           aria-live="polite"
-          className="my-1.5 flex min-h-7 items-center justify-center"
+          className="my-1.5 flex min-h-7 items-center justify-center md:my-2"
         >
           {feedback && (
             <p
@@ -608,9 +634,21 @@ export default function App() {
           )}
         </div>
 
-        <main className="flex flex-1 flex-col justify-between gap-4 pb-1">
-          {activeTab === 'remote' ? (
-            <>
+        <main
+          className={
+            isWideViewport
+              ? 'grid flex-1 grid-cols-2 items-stretch gap-5 pb-2 lg:gap-7'
+              : 'flex flex-1 flex-col justify-between gap-4 pb-1'
+          }
+        >
+          {(isWideViewport || activeTab === 'remote') && (
+            <div
+              className={
+                isWideViewport
+                  ? 'flex flex-col justify-between gap-4 rounded-3xl border border-slate-800/70 bg-slate-950/45 p-3.5 backdrop-blur-[2px] lg:p-5'
+                  : 'contents'
+              }
+            >
               <SearchBar
                 apps={apps}
                 disabled={controlsDisabled || launchingAppId !== null}
@@ -671,16 +709,31 @@ export default function App() {
                 onStandby={handleStandby}
                 onWake={handleWake}
               />
-            </>
-          ) : (
-            <TouchpadPanel
-              isOffline={isOffline}
-              pinRequired={pinRequired}
-              isLocked={isPinModalOpen}
-              authRevision={authRevision}
-              onAuthRequired={openPinPrompt}
-              onNotify={showFeedback}
-            />
+            </div>
+          )}
+
+          {(isWideViewport || activeTab === 'touchpad') && (
+            <div
+              className={
+                isWideViewport
+                  ? 'flex flex-col gap-3 rounded-3xl border border-slate-800/70 bg-slate-950/45 p-3.5 backdrop-blur-[2px] lg:p-5'
+                  : 'contents'
+              }
+            >
+              {isWideViewport && (
+                <h2 className="px-1 text-xs font-semibold tracking-wider text-slate-400 uppercase">
+                  Mouse y teclado
+                </h2>
+              )}
+              <TouchpadPanel
+                isOffline={isOffline}
+                pinRequired={pinRequired}
+                isLocked={isPinModalOpen}
+                authRevision={authRevision}
+                onAuthRequired={openPinPrompt}
+                onNotify={showFeedback}
+              />
+            </div>
           )}
         </main>
       </div>
