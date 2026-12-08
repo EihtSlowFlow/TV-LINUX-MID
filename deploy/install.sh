@@ -153,6 +153,7 @@ install_system_packages() {
     playerctl
     pulseaudio-utils
     avahi-daemon
+    libnotify-bin
     procps
     curl
   )

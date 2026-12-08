@@ -79,7 +79,7 @@ sudo apt-get install -y nodejs
 - `--configure-ufw`: si `ufw` está activo, habilita TCP `8000` **solo** para `192.168.0.0/16`.
 - `--check`: ejecuta un diagnóstico de solo lectura (servicio, `DISPLAY`/`XAUTHORITY` reales del proceso, autostart, binarios, red y `/api/health`).
 
-El script es **idempotente**: volver a correrlo **no pisa** `backend/config/apps.json`. Además instala un hook XDG en `~/.config/autostart/tv-remote.desktop` (`deploy/start-session.sh`) para sincronizar `DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY` y audio al entrar al escritorio (clave en **Linux Mint XFCE / LightDM**).
+El script es **idempotente**: volver a correrlo **no pisa** `backend/config/apps.json`. Además instala un hook XDG en `~/.config/autostart/tv-remote.desktop` (`deploy/start-session.sh`) para sincronizar `DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY` y audio al entrar al escritorio (clave en **Linux Mint XFCE / LightDM**) y mostrar una notificación nativa temporal (`notify-send`, no bloqueante) confirmando que el servidor inició junto con las URLs (`http://<host>.local:8000` e IP LAN). Podés pasar `--no-notify` si ejecutás `start-session.sh` sin notificación.
 
 ### 3. Actualizar más adelante
 ```bash

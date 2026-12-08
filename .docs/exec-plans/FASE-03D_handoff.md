@@ -12,7 +12,7 @@
 | **Proyecto** | `linux-tv-remote` |
 | **Fase / Issue** | `Fase 3D — Menú ☰, selector de audio HDMI, navegador completo y long-press de volumen` |
 | **Rama** | `main` |
-| **Último commit** | `e89985a — fix: prevent env override of display variables and improve diagnostics` (cambios de Fase 3D sin commitear en el working tree) |
+| **Último commit** | `e1079eb — feat: add menu drawer, audio output switcher, full browser launcher, and volume long-press` (limpieza de `test_media.py` y notificación nativa de inicio `notify-send` en `start-session.sh` sin commitear) |
 | **Fecha de cierre** | `2026-12-07 21:08` |
 | **Autor / Agente** | `Antigravity` |
 | **Estado global** | `🟢 Completada (validación local en verde; pendiente prueba en vivo en Mint XFCE)` |
@@ -50,7 +50,8 @@ Referencia: solicitud directa del usuario tras pruebas reales en Linux Mint XFCE
 | `Frontend UI` | `frontend/src/components/PowerBar.jsx` | Modificado | Exporta `PowerConfirmModal` reutilizable; la vista principal muestra solo `Pantalla` (`Reposo TV` / `Despertar`) |
 | `Frontend UI` | `frontend/src/components/MenuDrawer.jsx` | Nuevo | Cajón lateral accesible (`role="dialog"`, `aria-modal`, `Escape`, backdrop) con selector de audio en vivo (recarga tras cambiar perfil), botón `Abrir navegador completo`, `Bloquear control` (solo si `pinRequired`) y `Suspender` / `Apagar` |
 | `Frontend UI` | `frontend/src/App.jsx` | Modificado | Botón `☰` (`Menu`) en esquina superior izquierda; mueve `Lock`, `Suspender` y `Apagar` al cajón manteniendo `PowerConfirmModal` |
-| `Test` | `backend/tests/{test_media,test_system,test_auth}.py` | Modificado | +12 tests: doble tarjeta, tarjeta única Intel HDA con perfil HDMI inactivo, cambio de sink + `move-sink-input`, cambio de perfil + nuevo sink, rechazo `404`/`422`, falta `pactl`, `POST /api/system/browser` (`GET 405`, binario ausente) y cobertura `TV_REMOTE_PIN` |
+| `Deploy` | `deploy/start-session.sh`, `deploy/install.sh` | Modificado | Notificación nativa no bloqueante (`notify-send`, `10 s` OK con URLs `.local` e IP LAN, `12 s` advertencia si `DISPLAY` no coincide, `15 s` error crítico si `/api/health` no responde tras `10 s`, flag `--no-notify`, fallback D-Bus para SSH) y `libnotify-bin` en `install.sh` |
+| `Test` | `backend/tests/{test_media,test_system,test_auth}.py` | Modificado | +12 tests (y deduplicación posterior de `test_media.py` a 318 líneas / 12 funciones): doble tarjeta, tarjeta única Intel HDA con perfil HDMI inactivo, cambio de sink + `move-sink-input`, cambio de perfil + nuevo sink, rechazo `404`/`422`, falta `pactl`, `POST /api/system/browser` (`GET 405`, binario ausente) y cobertura `TV_REMOTE_PIN` |
 | `Docs` | `.docs/architecture.md`, `README.md` | Modificado | Documenta endpoints nuevos, menú `☰`, selector HDMI, *long-press* y flujo sin terminal para adblock/login |
 
 **Cambios en el contrato API:**
@@ -116,7 +117,8 @@ Referencia: solicitud directa del usuario tras pruebas reales en Linux Mint XFCE
 |---|---|---|---|
 | `2026-12-06` | `Antigravity` | Fases 1, 2, 2B, 2C, 3 y 3B (probado en Kubuntu Wayland) | `ef46054` / `d1b725e` |
 | `2026-12-07` | `Antigravity` | Fase 3C: fix autoarranque Mint XFCE + auto-limpieza `DISPLAY=` en `tv-remote.env` (verificado en Mint XFCE) | `574b1a6` / `e89985a` |
-| `2026-12-07` | `Antigravity` | Fase 3D: menú `☰`, selector audio HDMI (`LC_ALL=C pactl`), botón navegador completo y *long-press* volumen (148/148) | Sin commit (`HEAD: e89985a`) |
+| `2026-12-07` | `Antigravity` | Fase 3D: menú `☰`, selector audio HDMI (`LC_ALL=C pactl`), botón navegador completo y *long-press* volumen (148/148; desplegado en `televisor`) | `e1079eb` |
+| `2026-12-07` | `Antigravity` | Limpieza de duplicados en `test_media.py` (318 líneas, 148/148) + notificación nativa de inicio (`notify-send`) en `start-session.sh` | Sin commit (`HEAD: e1079eb`) |
 
 ---
 
