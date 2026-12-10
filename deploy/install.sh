@@ -461,6 +461,36 @@ run_diagnostics() {
   printf 'Autostart hook:   %s\n' "$(test -f "${INSTALLED_AUTOSTART}" && echo "${INSTALLED_AUTOSTART} (OK)" || echo 'MISSING')"
   printf 'Session script:   %s\n' "$(test -x "${SESSION_SCRIPT}" && echo 'OK' || echo 'MISSING/NOT EXECUTABLE')"
   printf 'Env override:     %s\n' "$(test -f "${ENV_FILE}" && echo "${ENV_FILE} (present)" || echo 'none')"
+  if [[ -f "${BACKEND_DIR}/app/services/memory_profile.py" ]] && command -v python3 >/dev/null 2>&1; then
+    local perf_line
+    perf_line="$(python3 - "${BACKEND_DIR}/app/services/memory_profile.py" "${BACKEND_DIR}/config/apps.json" <<'PY' 2>/dev/null || echo 'unavailable'
+import importlib.util, json, pathlib, sys
+spec = importlib.util.spec_from_file_location("memory_profile", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+sys.modules["memory_profile"] = mod
+spec.loader.exec_module(mod)
+mode = "auto"
+override = None
+cfg_path = pathlib.Path(sys.argv[2])
+if cfg_path.is_file():
+    try:
+        data = json.loads(cfg_path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            raw_mode = data.get("performance_preset", "auto")
+            if raw_mode in ("auto", "eco", "balanced", "performance"):
+                mode = raw_mode
+            raw_max = data.get("max_open_apps")
+            if isinstance(raw_max, int) and not isinstance(raw_max, bool) and 1 <= raw_max <= 8:
+                override = raw_max
+    except (OSError, json.JSONDecodeError):
+        pass
+profile = mod.resolve_performance_profile(mode, override)
+ram = f"{profile.total_ram_mb} MiB" if profile.total_ram_mb is not None else "unknown"
+print(f"RAM={ram} mode={profile.configured_mode} preset={profile.preset} max_open_apps={profile.max_open_apps}")
+PY
+)"
+    printf 'Performance:      %s\n' "${perf_line}"
+  fi
 
   printf '\nSystem binaries:\n'
   local bin

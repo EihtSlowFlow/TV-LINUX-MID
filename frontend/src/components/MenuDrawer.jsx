@@ -15,7 +15,13 @@ import {
   Tv,
   X,
 } from 'lucide-react';
-import { ApiError, fetchAudioOutputs, selectAudioOutput } from '../api/client.js';
+import {
+  ApiError,
+  fetchAudioOutputs,
+  fetchPerformanceStatus,
+  selectAudioOutput,
+  updatePerformancePreset,
+} from '../api/client.js';
 import { PowerBar } from './PowerBar.jsx';
 import {
   DEFAULT_DIM_PERCENT,
@@ -25,6 +31,41 @@ import {
   WALLPAPER_PRESETS,
   compressWallpaperFile,
 } from '../utils/wallpaper.js';
+
+const PERFORMANCE_OPTIONS = [
+  { id: 'auto', label: 'Auto' },
+  { id: 'eco', label: 'Eco' },
+  { id: 'balanced', label: 'Medio' },
+  { id: 'performance', label: 'Rápido' },
+];
+
+const PRESET_DISPLAY_LABELS = {
+  eco: 'Eco',
+  balanced: 'Medio',
+  performance: 'Rápido',
+};
+
+function formatRamLabel(totalRamMb) {
+  if (typeof totalRamMb !== 'number' || !Number.isFinite(totalRamMb) || totalRamMb <= 0) {
+    return null;
+  }
+  if (totalRamMb < 1024) {
+    return `${totalRamMb} MB`;
+  }
+  return `${Math.round(totalRamMb / 1024)} GB`;
+}
+
+function formatPerformanceSummary(perfStatus) {
+  if (!perfStatus) return null;
+  const parts = [];
+  if (perfStatus.configured_mode === 'auto') {
+    parts.push(PRESET_DISPLAY_LABELS[perfStatus.preset] || perfStatus.preset);
+  }
+  const ram = formatRamLabel(perfStatus.total_ram_mb);
+  if (ram) parts.push(ram);
+  parts.push(`máx ${perfStatus.max_open_apps}`);
+  return parts.join(' · ');
+}
 
 function OutputIcon({ kind, className }) {
   if (kind === 'hdmi') return <Tv className={className} aria-hidden="true" />;
@@ -44,6 +85,7 @@ export function MenuDrawer({
   isOpeningBrowser,
   onClose,
   onWallpaperChange,
+  onPerformanceUpdated,
   onOpenBrowser,
   onStandby,
   onWake,
@@ -57,9 +99,14 @@ export function MenuDrawer({
   const [isLoadingAudio, setIsLoadingAudio] = useState(false);
   const [audioError, setAudioError] = useState(null);
   const [switchingId, setSwitchingId] = useState(null);
+  const [perfStatus, setPerfStatus] = useState(null);
+  const [isLoadingPerf, setIsLoadingPerf] = useState(false);
+  const [perfError, setPerfError] = useState(null);
+  const [savingPerfMode, setSavingPerfMode] = useState(null);
   const [isProcessingImage, setIsProcessingImage] = useState(false);
   const closeButtonRef = useRef(null);
   const fileInputRef = useRef(null);
+  const wasOpenRef = useRef(false);
 
   const loadAudioOutputs = useCallback(async () => {
     if (isOffline) return;
@@ -86,20 +133,76 @@ export function MenuDrawer({
     }
   }, [isOffline, onAuthError, onClose]);
 
+  const loadPerformanceStatus = useCallback(async () => {
+    if (isOffline) return;
+    setIsLoadingPerf(true);
+    setPerfError(null);
+    try {
+      const status = await fetchPerformanceStatus();
+      setPerfStatus(status);
+      onPerformanceUpdated?.(status);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        onClose();
+        onAuthError(error);
+        return;
+      }
+      setPerfError('No se pudo leer el perfil de rendimiento.');
+    } finally {
+      setIsLoadingPerf(false);
+    }
+  }, [isOffline, onAuthError, onClose, onPerformanceUpdated]);
+
   useEffect(() => {
-    if (!isOpen) return undefined;
+    const justOpened = isOpen && !wasOpenRef.current;
+    wasOpenRef.current = isOpen;
+    if (!justOpened) return;
     closeButtonRef.current?.focus();
     loadAudioOutputs();
+    loadPerformanceStatus();
+  }, [isOpen, loadAudioOutputs, loadPerformanceStatus]);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
 
     function handleKeyDown(event) {
-      if (event.key === 'Escape' && !isBusy && !isOpeningBrowser && switchingId === null) {
+      if (
+        event.key === 'Escape' &&
+        !isBusy &&
+        !isOpeningBrowser &&
+        switchingId === null &&
+        savingPerfMode === null
+      ) {
         onClose();
       }
     }
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, isBusy, isOpeningBrowser, switchingId, loadAudioOutputs, onClose]);
+  }, [isOpen, isBusy, isOpeningBrowser, switchingId, savingPerfMode, onClose]);
+
+  async function handleSelectPerformance(option) {
+    if (isOffline || savingPerfMode !== null) return;
+    if (perfStatus?.configured_mode === option.id) return;
+    setSavingPerfMode(option.id);
+    setPerfError(null);
+    try {
+      const updated = await updatePerformancePreset(option.id);
+      setPerfStatus(updated);
+      onPerformanceUpdated?.(updated);
+      onHaptic?.();
+      onNotify(`Rendimiento: ${option.label}`, 'success');
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        onClose();
+        onAuthError(error);
+        return;
+      }
+      onNotify('No se pudo guardar el modo de rendimiento', 'error');
+    } finally {
+      setSavingPerfMode(null);
+    }
+  }
 
   async function handleSelectOutput(output) {
     if (isOffline || switchingId !== null) return;
@@ -160,7 +263,9 @@ export function MenuDrawer({
     <div
       className="fixed inset-0 z-40 flex bg-black/70 backdrop-blur-xs"
       onClick={() => {
-        if (!isBusy && !isOpeningBrowser && switchingId === null) onClose();
+        if (!isBusy && !isOpeningBrowser && switchingId === null && savingPerfMode === null) {
+          onClose();
+        }
       }}
     >
       <aside
@@ -326,6 +431,68 @@ export function MenuDrawer({
             onStandby={onStandby}
             onWake={onWake}
           />
+
+          <section aria-label="Rendimiento" className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <h3 className="text-xs font-semibold tracking-wider text-slate-400 uppercase">
+                Rendimiento
+              </h3>
+              {perfStatus && (
+                <span className="truncate text-[10px] font-medium text-slate-400">
+                  {formatPerformanceSummary(perfStatus)}
+                </span>
+              )}
+            </div>
+
+            {isLoadingPerf && !perfStatus ? (
+              <div
+                className="h-10 animate-pulse rounded-xl border border-slate-800 bg-slate-900/70"
+                aria-busy="true"
+              />
+            ) : perfError && !perfStatus ? (
+              <p className="rounded-2xl border border-slate-800 bg-slate-900/60 px-3.5 py-2.5 text-xs text-slate-300">
+                {perfError}
+              </p>
+            ) : (
+              <>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {PERFORMANCE_OPTIONS.map((option) => {
+                    const isSelected = perfStatus?.configured_mode === option.id;
+                    const isSaving = savingPerfMode === option.id;
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        disabled={isOffline || savingPerfMode !== null}
+                        aria-pressed={isSelected}
+                        onClick={() => handleSelectPerformance(option)}
+                        className={`inline-flex min-h-10 touch-manipulation items-center justify-center rounded-xl border px-1.5 text-[11px] font-semibold transition select-none active:scale-95 disabled:opacity-45 ${
+                          isSelected
+                            ? 'border-sky-400/70 bg-slate-800 text-white'
+                            : 'border-slate-800 bg-slate-900/80 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {isSaving ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          option.label
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+                {perfStatus && (
+                  <p className="px-1 text-[11px] leading-snug text-slate-400">
+                    {perfStatus.max_open_apps > 1 && !perfStatus.persistent_windows
+                      ? 'Cambio instantáneo disponible en X11.'
+                      : perfStatus.max_open_apps === 1
+                        ? 'Ahorro de memoria: mantiene 1 plataforma abierta por vez.'
+                        : `Mantiene hasta ${perfStatus.max_open_apps} plataformas listas en RAM.`}
+                  </p>
+                )}
+              </>
+            )}
+          </section>
 
           <section aria-label="Fondo del control" className="space-y-2.5">
             <div className="flex items-center justify-between px-1">

@@ -15,11 +15,12 @@ router = APIRouter(prefix="/api/apps", tags=["apps"], dependencies=[Depends(requ
 @router.get("", response_model=AppsListResponse)
 def list_apps() -> AppsListResponse:
     config = linux_ctrl.load_apps_config()
-    active_app_id = linux_ctrl.get_active_app_id(config.profile_dir)
+    active_app_id, open_app_ids = linux_ctrl.get_browser_app_state(config.profile_dir)
     valid_ids = {entry.id for entry in config.apps}
     return AppsListResponse(
         apps=config.apps,
         active_app_id=active_app_id if active_app_id in valid_ids else None,
+        open_app_ids=[app_id for app_id in open_app_ids if app_id in valid_ids],
         screen_asleep=linux_ctrl.is_screen_asleep(),
     )
 

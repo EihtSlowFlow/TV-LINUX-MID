@@ -12,6 +12,7 @@ export function AppGrid({
   isLoading,
   isOffline,
   activeAppId,
+  openAppIds = [],
   launchingAppId,
   loadError,
   onLaunch,
@@ -77,6 +78,7 @@ export function AppGrid({
           const accent = getSafeAccentColor(entry.color);
           const isLaunching = launchingAppId === entry.id;
           const isActive = activeAppId === entry.id;
+          const isWarm = !isActive && !isLaunching && openAppIds.includes(entry.id);
           const isDisabled = isOffline || launchingAppId !== null;
 
           return (
@@ -101,10 +103,16 @@ export function AppGrid({
                       style={{ backgroundColor: accent }}
                       className="h-2.5 w-7 rounded-full shadow-xs"
                     />
-                    {isActive && (
+                    {isActive ? (
                       <span className="text-[10px] font-semibold tracking-wide text-slate-200 uppercase">
                         Activa
                       </span>
+                    ) : (
+                      isWarm && (
+                        <span className="text-[10px] font-semibold tracking-wide text-sky-300/90 uppercase">
+                          Lista
+                        </span>
+                      )
                     )}
                   </div>
                 </div>

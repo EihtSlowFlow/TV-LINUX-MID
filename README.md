@@ -12,9 +12,9 @@ Probada en escritorio Linux real (**Kubuntu Wayland**) y pensada para distribuci
 
 - **Acceso directo a plataformas** (`Netflix`, `YouTube`, `Crunchyroll`, `Spotify`, editable en `backend/config/apps.json`): abre la web en modo `--app --start-fullscreen` usando un perfil dedicado (`~/.tv-profile`) para conservar sesiones iniciadas y soporte **Widevine DRM** sin tocar tu navegador personal.
 - **Búsqueda rápida multiplataforma:** barra `[ Buscar… | Plataforma ▾ | 🔍 ]` en la pantalla principal (compatible con tildes, `ñ` y dictado por voz del celular) que abre directamente los resultados en **YouTube, Spotify, Crunchyroll o Netflix** según `search_url` en `apps.json`.
-- **Sin reinicios accidentales:** detecta si la plataforma ya está activa (`pgrep -f`), intenta traerla al frente (`xdotool`/`kdotool`) y ofrece un botón explícito **Reiniciar** (`?force=true`). El estado activo se sincroniza entre recargas y distintos celulares.
+- **Sin reinicios accidentales y cambio rápido calibrado por RAM:** en **X11 con `xdotool`**, calibra automáticamente cuántas ventanas `--app` mantener abiertas en `~/.tv-profile` leyendo `/proc/meminfo` (**Eco** `< 3 GiB` → `1`, **Medio** `3–6 GiB` → `2`, **Rápido** `≥ 6 GiB` → `4`), pausa la reproducción (`playerctl pause`), cambia al instante trayendo la ventana al frente (verificando su PID para no tocar otro Chrome), marca las plataformas en caché como **`Lista`** y cierra la más antigua (LRU) al superar el límite. En Wayland, en modo **Eco** o tras abrir el navegador completo vuelve al cierre clásico (`pkill -f`). Incluye botón **Reiniciar** (`?force=true`) en la app activa.
 - **Control multimedia y audio:** `Play/Pausa`, `Anterior`, `Siguiente` (`playerctl` / MPRIS) y volumen (`-5%`, `+5%`, `-10%`, `+10%` con **mantener presionado** para repetir rápido, y `Mute` vía `pactl` / PipeWire / PulseAudio).
-- **Menú `☰` de opciones secundarias:** mantiene la pantalla principal compacta (sin scroll) y agrupa **selector de salida de audio** (HDMI / Parlantes / Bluetooth, soporta sinks y perfiles de tarjeta y mueve el audio activo al instante), **Abrir navegador completo** (para iniciar sesión o instalar adblock en `~/.tv-profile` sin usar terminal), **Pantalla** (`Reposo TV` / `Despertar`), **Fondo del control** (presets oscuros o foto propia de la galería guardada solo en el celular, con ajuste de oscuridad y desenfoque), **Bloquear PIN** (si está activo) y **`Suspender` / `Apagar`** (con modal de confirmación obligatorio).
+- **Menú `☰` de opciones secundarias:** mantiene la pantalla principal compacta (sin scroll) y agrupa **selector de salida de audio** (HDMI / Parlantes / Bluetooth, soporta sinks y perfiles de tarjeta y mueve el audio activo al instante), **Abrir navegador completo** (para iniciar sesión o instalar adblock en `~/.tv-profile` sin usar terminal), **Pantalla** (`Reposo TV` / `Despertar`), **Rendimiento** (`Auto / Eco / Medio / Rápido`, mostrando la RAM detectada), **Fondo del control** (presets oscuros o foto propia de la galería guardada solo en el celular, con ajuste de oscuridad y desenfoque), **Bloquear PIN** (si está activo) y **`Suspender` / `Apagar`** (con modal de confirmación obligatorio).
 - **Modo `Reposo TV` / `Despertar` (para notebook cerrada 24/7):** pausa la reproducción, cierra el perfil TV y apaga solo la salida de video HDMI (`xset dpms` en X11 / `kscreen-doctor --dpms` en KDE Wayland) **manteniendo FastAPI encendido** para despertar al instante desde el celular.
 - **Pestaña `Mouse y teclado` (`/ws/touchpad`):** panel táctil en vivo (1 dedo mover/tap, 2 dedos scroll/click derecho, barra lateral de scroll, sensibilidad `1× / 1.6× / 2.6×`), teclado remoto (texto simple o `+ Enter`), accesos rápidos (`Atrás`, `Esc`, `Tab`, `Full`) y D-pad 3×3 (`⌫`, flechas, `OK`, `Espacio`, `±10s`).
 - **PWA adaptable mobile-first tema oscuro (`bg-slate-950`):** en celular muestra 2 pestañas pensadas para una mano; en **tablet / desktop (`≥ 768 px`)** se expande automáticamente a **2 columnas simultáneas** (*Control* + *Mouse y teclado*). Servida junto con `/api/*` y `/ws/*` desde un único origen en el puerto `8000` (sin bases de datos ni Redux).
@@ -27,7 +27,7 @@ Probada en escritorio Linux real (**Kubuntu Wayland**) y pensada para distribuci
 backend/                 # Python 3.11+ / FastAPI / Uvicorn / Pydantic / websockets
   app/main.py            # Entrypoint, /api/health, montaje condicional de frontend/dist/
   app/routers/           # apps.py, media.py, system.py, input.py (/api/* y /ws/touchpad)
-  app/services/          # linux_ctrl.py (wrappers subprocess con shell=False)
+  app/services/          # linux_ctrl.py (wrappers subprocess con shell=False) y memory_profile.py (calibración RAM)
   config/apps.json       # Allowlist editable de plataformas y navegador
   tests/                 # Suite pytest con subprocess bloqueado/mockeado
 frontend/                # React + Vite + Tailwind CSS + lucide-react + vite-plugin-pwa
@@ -110,6 +110,7 @@ Editá `backend/config/apps.json` (se lee en cada solicitud, **no hace falta rei
 {
   "browser_bin": "google-chrome",
   "profile_dir": "~/.tv-profile",
+  "performance_preset": "auto",
   "apps": [
     { "id": "netflix", "name": "Netflix", "url": "https://www.netflix.com", "color": "#E50914" },
     { "id": "youtube", "name": "YouTube", "url": "https://www.youtube.com", "color": "#FF0000" },
@@ -121,6 +122,7 @@ Editá `backend/config/apps.json` (se lee en cada solicitud, **no hace falta rei
 
 - Solo se permiten URLs `http://` o `https://`, colores hex `#RRGGBB` y plantillas `search_url` opcionales con exactamente un `{query}` fuera del hostname (si una app omite `search_url`, simplemente no aparece en el selector de búsqueda).
 - `browser_bin` puede cambiarse a `brave-browser` o `chromium` si usás otro navegador.
+- `performance_preset` acepta `"auto"` (predeterminado), `"eco"` (`1`), `"balanced"` (`2`) o `"performance"` (`4`) y también puede cambiarse desde **`☰ → Rendimiento`**. Opcionalmente podés fijar `"max_open_apps"` (`1`–`8`) en `apps.json` (elegir un preset desde la UI reemplaza ese override manual).
 - Como `~/.tv-profile` es un perfil real de Chrome, podés abrir **`☰ → Abrir navegador completo`** desde el celular para iniciar sesión o instalar un bloqueador de anuncios (p. ej. *uBlock Origin Lite* en modo Óptimo/Completo) sin usar la terminal; todo queda persistido. *(Al volver a tocar Netflix/YouTube regresa a pantalla completa sin barras).*
 
 ---

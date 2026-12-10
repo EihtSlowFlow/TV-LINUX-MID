@@ -3,12 +3,14 @@ import logging
 import os
 import re
 import shutil
+import stat
 import subprocess
+import tempfile
 import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 from pydantic import ValidationError
 
@@ -23,11 +25,13 @@ from app.schemas import (
     AppsConfig,
     AudioOutput,
     AudioOutputKind,
+    PerformanceMode,
     validate_browser_bin,
     validate_http_url,
     validate_input_text,
     validate_search_url_template,
 )
+from app.services.memory_profile import PerformanceProfile, resolve_performance_profile
 
 logger = logging.getLogger(__name__)
 
@@ -89,7 +93,10 @@ _YDOTOOL_CLICK_MAP: dict[str, list[str]] = {
 }
 
 _state_lock = threading.Lock()
+_config_write_lock = threading.Lock()
 _active_app_id: str | None = None
+_open_app_order: list[str] = []
+_full_browser_open = False
 _screen_asleep = False
 
 
@@ -110,11 +117,22 @@ class CommandExecutionError(LinuxControlError):
 
 
 def reset_runtime_state() -> None:
-    """Reset in-memory active app and display standby flags (used in tests)."""
-    global _active_app_id, _screen_asleep
+    """Reset in-memory browser tracking and display standby flags (used in tests)."""
+    global _active_app_id, _full_browser_open, _screen_asleep
     with _state_lock:
         _active_app_id = None
+        _open_app_order.clear()
+        _full_browser_open = False
         _screen_asleep = False
+
+
+def can_use_persistent_windows(profile: PerformanceProfile) -> bool:
+    """Return True when multi-window X11 caching with xdotool is supported and enabled."""
+    return (
+        profile.max_open_apps > 1
+        and detect_session_type() == "x11"
+        and shutil.which("xdotool") is not None
+    )
 
 
 def is_screen_asleep() -> bool:
@@ -273,23 +291,230 @@ def get_profile_pids(profile_dir: str) -> list[str] | None:
     ]
 
 
-def get_active_app_id(profile_dir: str) -> str | None:
-    """Return active app_id if its dedicated browser profile is still alive."""
-    global _active_app_id
+def get_browser_app_state(profile_dir: str) -> tuple[str | None, list[str]]:
+    """Return (active_app_id, open_app_ids) after checking that the TV profile is still alive."""
+    global _active_app_id, _full_browser_open
     with _state_lock:
         current = _active_app_id
-    if current is None:
-        return None
+        open_snapshot = list(_open_app_order)
+    if current is None and not open_snapshot:
+        return None, []
 
     pids = get_profile_pids(profile_dir)
     if pids is None:
-        return current
+        return current, open_snapshot
     if not pids:
         with _state_lock:
             if _active_app_id == current:
                 _active_app_id = None
-        return None
-    return current
+            if _open_app_order == open_snapshot:
+                _open_app_order.clear()
+                _full_browser_open = False
+        return None, []
+    return current, open_snapshot
+
+
+def get_active_app_id(profile_dir: str) -> str | None:
+    """Return active app_id if its dedicated browser profile is still alive."""
+    active_id, _ = get_browser_app_state(profile_dir)
+    return active_id
+
+
+def get_open_app_ids(profile_dir: str) -> list[str]:
+    """Return tracked open platform ids (oldest to most recently used) if TV browser is alive."""
+    _, open_ids = get_browser_app_state(profile_dir)
+    return open_ids
+
+
+def _app_hostname(url: str) -> str:
+    return (urlparse(url).hostname or "").strip().lower()
+
+
+def _find_app_window_ids(url: str, profile_pids: list[str]) -> list[str]:
+    """Find visible X11 window ids for url's host owned strictly by the dedicated TV profile."""
+    hostname = _app_hostname(url)
+    if not hostname or not profile_pids:
+        return []
+    pattern = f"^{re.escape(hostname)}(_|$)"
+    search = _run_best_effort(["xdotool", "search", "--onlyvisible", "--classname", pattern])
+    if search is None or search.returncode != 0:
+        return []
+
+    allowed_pids = set(profile_pids)
+    matched: list[str] = []
+    for line in search.stdout.splitlines():
+        window_id = line.strip()
+        if not window_id.isdigit():
+            continue
+        pid_res = _run_best_effort(["xdotool", "getwindowpid", window_id])
+        if pid_res is None:
+            return []
+        if pid_res.returncode == 0 and pid_res.stdout.strip() in allowed_pids:
+            matched.append(window_id)
+    return matched
+
+
+def _close_app_windows(url: str, profile_pids: list[str]) -> None:
+    """Ask X11 gracefully to close only the dedicated-profile windows matching url."""
+    for window_id in _find_app_window_ids(url, profile_pids):
+        _run_best_effort(["xdotool", "windowclose", window_id])
+
+
+def _evict_excess_apps(
+    config: AppsConfig,
+    keep_app_id: str | None,
+    max_open_apps: int,
+    profile_pids: list[str],
+) -> None:
+    """Drop least-recently-used tracked apps beyond max_open_apps and close their windows."""
+    max_others = max(0, max_open_apps - (1 if keep_app_id is not None else 0))
+    evicted_ids: list[str] = []
+    with _state_lock:
+        others = [app_id for app_id in _open_app_order if app_id != keep_app_id]
+        overflow = len(others) - max_others
+        if overflow > 0:
+            evicted_ids = others[:overflow]
+            evicted_set = set(evicted_ids)
+            _open_app_order[:] = [app_id for app_id in _open_app_order if app_id not in evicted_set]
+
+    if not evicted_ids or not profile_pids:
+        return
+    entries_by_id = {entry.id: entry for entry in config.apps}
+    for app_id in evicted_ids:
+        entry = entries_by_id.get(app_id)
+        if entry is not None:
+            _close_app_windows(entry.url, profile_pids)
+
+
+def _record_app_open(app_id: str) -> None:
+    global _active_app_id, _full_browser_open
+    with _state_lock:
+        _open_app_order[:] = [existing for existing in _open_app_order if existing != app_id]
+        _open_app_order.append(app_id)
+        _active_app_id = app_id
+        _full_browser_open = False
+
+
+def _remove_tracked_app(app_id: str) -> None:
+    global _active_app_id
+    with _state_lock:
+        _open_app_order[:] = [existing for existing in _open_app_order if existing != app_id]
+        if _active_app_id == app_id:
+            _active_app_id = None
+
+
+def _clear_tracked_apps() -> None:
+    global _active_app_id, _full_browser_open
+    with _state_lock:
+        _active_app_id = None
+        _open_app_order.clear()
+        _full_browser_open = False
+
+
+def _validate_app_launch(browser_bin: str, profile_dir: str, url: str) -> tuple[str, str, str]:
+    try:
+        validated_browser = validate_browser_bin(browser_bin)
+        validated_url = validate_http_url(url)
+    except ValueError as exc:
+        logger.error("Invalid browser launch arguments: %s", exc)
+        raise ConfigError("Invalid browser launch configuration") from exc
+    resolved_profile = resolve_profile_dir(profile_dir)
+    return validated_browser, resolved_profile, validated_url
+
+
+def _spawn_browser_app(validated_browser: str, resolved_profile: str, validated_url: str) -> None:
+    try:
+        subprocess.Popen(
+            [
+                validated_browser,
+                f"--user-data-dir={resolved_profile}",
+                f"--app={validated_url}",
+                "--start-fullscreen",
+            ],
+            shell=False,
+            start_new_session=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except FileNotFoundError as exc:
+        logger.error("Browser binary not found: %s", validated_browser)
+        raise CommandNotFoundError(validated_browser) from exc
+    except OSError as exc:
+        logger.error("Failed to launch browser %s: %s", validated_browser, exc)
+        raise CommandExecutionError(validated_browser) from exc
+
+
+def get_performance_status(
+    config_path: Path | None = None,
+) -> tuple[PerformanceProfile, bool, list[str]]:
+    """Return resolved RAM performance profile, persistent-window capability, and open apps."""
+    config = load_apps_config(config_path)
+    profile = resolve_performance_profile(config.performance_preset, config.max_open_apps)
+    persistent = can_use_persistent_windows(profile)
+    valid_ids = {entry.id for entry in config.apps}
+    open_ids = [app_id for app_id in get_open_app_ids(config.profile_dir) if app_id in valid_ids]
+    return profile, persistent, open_ids
+
+
+def update_performance_preset(
+    mode: PerformanceMode,
+    config_path: Path | None = None,
+) -> tuple[PerformanceProfile, bool, list[str]]:
+    """Atomically save performance_preset to apps.json and evict excess warm app windows."""
+    target_path = config_path or DEFAULT_CONFIG_PATH
+    with _config_write_lock:
+        tmp_path: str | None = None
+        try:
+            raw_content = target_path.read_text(encoding="utf-8")
+            data = json.loads(raw_content)
+            if not isinstance(data, dict):
+                raise ConfigError("apps.json root must be a JSON object")
+            updated = dict(data)
+            updated["performance_preset"] = mode
+            # Clear explicit override so selecting a preset always applies predictably
+            updated.pop("max_open_apps", None)
+            config = AppsConfig.model_validate(updated)
+            resolve_profile_dir(config.profile_dir)
+
+            existing_mode = stat.S_IMODE(target_path.stat().st_mode)
+            serialized = json.dumps(updated, indent=2, ensure_ascii=False) + "\n"
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=target_path.parent,
+                prefix=f".{target_path.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as handle:
+                tmp_path = handle.name
+                handle.write(serialized)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.chmod(tmp_path, existing_mode)
+            os.replace(tmp_path, target_path)
+        except (OSError, json.JSONDecodeError, ValidationError, ConfigError) as exc:
+            if tmp_path is not None:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+            logger.error("Failed to save performance preset to %s: %s", target_path, exc)
+            raise ConfigError("Invalid apps configuration") from exc
+
+    profile = resolve_performance_profile(config.performance_preset, config.max_open_apps)
+    persistent = can_use_persistent_windows(profile)
+    current_active, open_order = get_browser_app_state(config.profile_dir)
+    if len(open_order) > profile.max_open_apps:
+        keep_id = current_active if current_active in open_order else open_order[-1]
+        can_close_x11 = detect_session_type() == "x11" and shutil.which("xdotool") is not None
+        pids = (get_profile_pids(config.profile_dir) or []) if can_close_x11 else []
+        _evict_excess_apps(config, keep_id, profile.max_open_apps, pids)
+
+    valid_ids = {entry.id for entry in config.apps}
+    with _state_lock:
+        remaining = [app_id for app_id in _open_app_order if app_id in valid_ids]
+    return profile, persistent, remaining
 
 
 def _focus_pid_with_xdotool(pid: str) -> bool | None:
@@ -367,36 +592,11 @@ def _close_profile_processes(resolved_profile: str, *, required: bool = True) ->
 
 def open_platform(browser_bin: str, profile_dir: str, url: str) -> None:
     """Close any previous dedicated-profile TV browser instance and open url in fullscreen app mode."""
-    try:
-        validated_browser = validate_browser_bin(browser_bin)
-        validated_url = validate_http_url(url)
-    except ValueError as exc:
-        logger.error("Invalid browser launch arguments: %s", exc)
-        raise ConfigError("Invalid browser launch configuration") from exc
-
-    resolved_profile = resolve_profile_dir(profile_dir)
+    validated_browser, resolved_profile, validated_url = _validate_app_launch(
+        browser_bin, profile_dir, url
+    )
     _close_profile_processes(resolved_profile, required=True)
-
-    try:
-        subprocess.Popen(
-            [
-                validated_browser,
-                f"--user-data-dir={resolved_profile}",
-                f"--app={validated_url}",
-                "--start-fullscreen",
-            ],
-            shell=False,
-            start_new_session=True,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-    except FileNotFoundError as exc:
-        logger.error("Browser binary not found: %s", validated_browser)
-        raise CommandNotFoundError(validated_browser) from exc
-    except OSError as exc:
-        logger.error("Failed to launch browser %s: %s", validated_browser, exc)
-        raise CommandExecutionError(validated_browser) from exc
+    _spawn_browser_app(validated_browser, resolved_profile, validated_url)
 
 
 def activate_platform(
@@ -405,28 +605,63 @@ def activate_platform(
     *,
     force: bool = False,
 ) -> LaunchOutcome:
-    """Focus the active app if already running, otherwise close previous and launch app_entry."""
-    global _active_app_id, _screen_asleep
+    """Focus a warm/active app when possible, evicting LRU windows on X11 or restarting otherwise."""
+    global _screen_asleep
 
     with _state_lock:
         current_active = _active_app_id
+        open_snapshot = list(_open_app_order)
+        was_full_browser = _full_browser_open
         was_asleep = _screen_asleep
 
-    if was_asleep:
-        if _try_wake_display_best_effort():
-            with _state_lock:
-                _screen_asleep = False
+    if was_asleep and _try_wake_display_best_effort():
+        with _state_lock:
+            _screen_asleep = False
 
-    if not force and current_active == app_entry.id:
+    profile = resolve_performance_profile(config.performance_preset, config.max_open_apps)
+    if (
+        can_use_persistent_windows(profile)
+        and not was_full_browser
+        and (current_active is not None or bool(open_snapshot))
+    ):
+        profile_pids = get_profile_pids(config.profile_dir)
+        if profile_pids:
+            if not force and current_active == app_entry.id and len(open_snapshot) <= 1:
+                return (
+                    "focused"
+                    if focus_platform(config.profile_dir, pids=profile_pids)
+                    else "already_running"
+                )
+            target_windows = _find_app_window_ids(app_entry.url, profile_pids)
+            if not force and target_windows:
+                if current_active != app_entry.id:
+                    _run_best_effort(["playerctl", "pause"])
+                activate = _run_best_effort(["xdotool", "windowactivate", target_windows[0]])
+                if activate is not None and activate.returncode == 0:
+                    _record_app_open(app_entry.id)
+                    return "focused"
+
+            if force and target_windows:
+                _close_app_windows(app_entry.url, profile_pids)
+                _remove_tracked_app(app_entry.id)
+            if current_active != app_entry.id:
+                _run_best_effort(["playerctl", "pause"])
+            validated_browser, resolved_profile, validated_url = _validate_app_launch(
+                config.browser_bin, config.profile_dir, app_entry.url
+            )
+            _evict_excess_apps(config, app_entry.id, profile.max_open_apps, profile_pids)
+            _spawn_browser_app(validated_browser, resolved_profile, validated_url)
+            _record_app_open(app_entry.id)
+            return "launched"
+
+    if not force and not was_full_browser and current_active == app_entry.id:
         pids = get_profile_pids(config.profile_dir)
         if pids:
             return "focused" if focus_platform(config.profile_dir, pids=pids) else "already_running"
 
-    with _state_lock:
-        _active_app_id = None
+    _clear_tracked_apps()
     open_platform(config.browser_bin, config.profile_dir, app_entry.url)
-    with _state_lock:
-        _active_app_id = app_entry.id
+    _record_app_open(app_entry.id)
     return "launched"
 
 
@@ -447,7 +682,7 @@ def build_search_url(search_url_template: str, query: str) -> str:
 
 def search_platform(config: AppsConfig, app_entry: AppEntry, query: str) -> str:
     """Open the allowlisted platform search results page directly in fullscreen app mode."""
-    global _active_app_id, _screen_asleep
+    global _screen_asleep
 
     if app_entry.search_url is None:
         raise ValueError(f"Search is not configured for {app_entry.id}")
@@ -456,22 +691,43 @@ def search_platform(config: AppsConfig, app_entry: AppEntry, query: str) -> str:
     target_url = build_search_url(app_entry.search_url, cleaned)
 
     with _state_lock:
+        current_active = _active_app_id
+        open_snapshot = list(_open_app_order)
+        was_full_browser = _full_browser_open
         was_asleep = _screen_asleep
-        _active_app_id = None
 
     if was_asleep and _try_wake_display_best_effort():
         with _state_lock:
             _screen_asleep = False
 
+    profile = resolve_performance_profile(config.performance_preset, config.max_open_apps)
+    if (
+        can_use_persistent_windows(profile)
+        and not was_full_browser
+        and (current_active is not None or bool(open_snapshot))
+    ):
+        profile_pids = get_profile_pids(config.profile_dir)
+        if profile_pids:
+            validated_browser, resolved_profile, validated_url = _validate_app_launch(
+                config.browser_bin, config.profile_dir, target_url
+            )
+            _run_best_effort(["playerctl", "pause"])
+            _close_app_windows(app_entry.url, profile_pids)
+            _remove_tracked_app(app_entry.id)
+            _evict_excess_apps(config, app_entry.id, profile.max_open_apps, profile_pids)
+            _spawn_browser_app(validated_browser, resolved_profile, validated_url)
+            _record_app_open(app_entry.id)
+            return cleaned
+
+    _clear_tracked_apps()
     open_platform(config.browser_bin, config.profile_dir, target_url)
-    with _state_lock:
-        _active_app_id = app_entry.id
+    _record_app_open(app_entry.id)
     return cleaned
 
 
 def open_browser_full(config_path: Path | None = None) -> None:
     """Open the dedicated TV browser profile as a normal window (tabs, menu, login, extensions)."""
-    global _active_app_id, _screen_asleep
+    global _full_browser_open, _screen_asleep
 
     config = load_apps_config(config_path)
     validated_browser = validate_browser_bin(config.browser_bin)
@@ -479,7 +735,7 @@ def open_browser_full(config_path: Path | None = None) -> None:
 
     with _state_lock:
         was_asleep = _screen_asleep
-        _active_app_id = None
+    _clear_tracked_apps()
 
     if was_asleep and _try_wake_display_best_effort():
         with _state_lock:
@@ -508,6 +764,8 @@ def open_browser_full(config_path: Path | None = None) -> None:
     except OSError as exc:
         logger.error("Failed to launch browser %s: %s", validated_browser, exc)
         raise CommandExecutionError(validated_browser) from exc
+    with _state_lock:
+        _full_browser_open = True
 
 
 def media_play_pause() -> None:
@@ -810,7 +1068,7 @@ def _try_wake_display_best_effort() -> bool:
 
 def standby_display(config_path: Path | None = None) -> None:
     """Pause playback, close TV browser profile, and power off display while keeping API online."""
-    global _active_app_id, _screen_asleep
+    global _screen_asleep
 
     _run_best_effort(["playerctl", "pause"])
 
@@ -822,8 +1080,7 @@ def standby_display(config_path: Path | None = None) -> None:
     else:
         _close_profile_processes(resolved_profile, required=False)
 
-    with _state_lock:
-        _active_app_id = None
+    _clear_tracked_apps()
 
     set_display_power("off")
     with _state_lock:

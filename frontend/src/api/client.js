@@ -137,6 +137,7 @@ export async function fetchApps() {
   return {
     apps: Array.isArray(data.apps) ? data.apps : [],
     activeAppId: typeof data.active_app_id === 'string' ? data.active_app_id : null,
+    openAppIds: Array.isArray(data.open_app_ids) ? data.open_app_ids : [],
     screenAsleep: Boolean(data.screen_asleep),
   };
 }
@@ -181,6 +182,14 @@ export function selectAudioOutput(id) {
 
 export function openFullBrowser() {
   return postAction('/system/browser');
+}
+
+export function fetchPerformanceStatus() {
+  return request('/system/performance');
+}
+
+export function updatePerformancePreset(mode) {
+  return postAction('/system/performance', { mode });
 }
 
 export function standbyDisplay() {

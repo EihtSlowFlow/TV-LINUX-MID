@@ -12,7 +12,8 @@
 - `backend/app/auth.py`: Optional `TV_REMOTE_PIN` guard (`X-TV-Pin`, constant-time compare, per-IP rate limiting).
 - `backend/app/routers/`: HTTP/WebSocket route handlers (`apps.py`, `media.py`, `system.py`, `input.py`).
 - `backend/app/services/linux_ctrl.py`: Isolated OS command wrappers (`subprocess`).
-- `backend/config/apps.json`: User-editable list of streaming platforms and browser settings.
+- `backend/app/services/memory_profile.py`: Pure host RAM probe (`/proc/meminfo`) and window-retention preset resolver (`eco` / `balanced` / `performance`).
+- `backend/config/apps.json`: User-editable list of streaming platforms, browser settings, and optional `performance_preset` / `max_open_apps`.
 - `backend/tests/`: Automated `pytest` suite with mocked `subprocess` calls.
 - `frontend/src/api/client.js`: Centralized `fetch` client targeting `/api/*`.
 - `frontend/src/components/`: Mobile-first remote UI (`AppGrid.jsx`, `SearchBar.jsx`, `MediaControls.jsx`, `PowerBar.jsx`, `TouchpadPanel.jsx`, `MenuDrawer.jsx`, `PinModal.jsx`).
@@ -28,9 +29,9 @@
 | `GET /api/health` | Liveness check (public) | Returns `{"status": "ok"}` |
 | `GET /api/auth/status` | Check whether `TV_REMOTE_PIN` is enabled (public) | Reads `os.environ["TV_REMOTE_PIN"]` |
 | `POST /api/auth/verify` | Validate PIN candidate (`{"pin": "..."}`, rate-limited) | Constant-time `secrets.compare_digest` (`401`/`429`) |
-| `GET /api/apps` | List configured platforms, `active_app_id`, and `screen_asleep` | Reads `backend/config/apps.json` (+ `pgrep -f <profile_dir>` when an app is marked active) |
-| `POST /api/apps/{app_id}` | Focus active platform if still alive, or switch fullscreen (`?force=true` restarts) | `pgrep -f` + best-effort `xdotool`/`kdotool`, or `pkill -f <profile_dir>` + `Popen([browser, --user-data-dir, --app, --start-fullscreen])` |
-| `POST /api/apps/{app_id}/search` | Open allowlisted `search_url` template directly with percent-encoded `query` (`{"query": "..."}`) | `pkill -f <profile_dir>` + `Popen([browser, --user-data-dir, --app=<encoded_search_url>, --start-fullscreen])` |
+| `GET /api/apps` | List configured platforms, `active_app_id`, `open_app_ids`, and `screen_asleep` | Reads `backend/config/apps.json` (+ single `pgrep -f <profile_dir>` when apps are tracked) |
+| `POST /api/apps/{app_id}` | Focus active/warm platform when alive, or launch fullscreen (`?force=true` restarts only that window in persistent X11 mode) | On X11 with `xdotool` and `max_open_apps > 1`: PID-verified `xdotool search --classname` + `windowactivate`, best-effort `playerctl pause`, and LRU `windowclose` eviction. Cold start, `eco`, post-full-browser, or Wayland: `pkill -f <profile_dir>` + `Popen([browser, --user-data-dir, --app, --start-fullscreen])` |
+| `POST /api/apps/{app_id}/search` | Open allowlisted `search_url` template directly with percent-encoded `query` (`{"query": "..."}`) | Replaces only the target app's X11 window (`windowclose` + `Popen`) when persistent mode is active, or `pkill -f <profile_dir>` + `Popen` otherwise |
 | `POST /api/media/play-pause` | Toggle playback | `playerctl play-pause` |
 | `POST /api/media/next` | Next track/episode | `playerctl next` |
 | `POST /api/media/prev` | Previous track/episode | `playerctl previous` |
@@ -38,6 +39,8 @@
 | `POST /api/media/mute` | Toggle mute | `pactl set-sink-mute @DEFAULT_SINK@ toggle` |
 | `GET /api/media/audio-outputs` | List active audio sinks and available inactive HDMI/analog card profiles | `LC_ALL=C pactl get-default-sink`, `list sinks`, `list cards` |
 | `POST /api/media/audio-output` | Switch default output against live allowlist and move active streams (`{"id": "..."}`) | `pactl set-default-sink` / `set-card-profile` + `move-sink-input` |
+| `GET /api/system/performance` | Return calibrated RAM preset, effective `max_open_apps`, X11 persistence flag, and `open_app_ids` | Reads `backend/config/apps.json` and `/proc/meminfo` (`memory_profile.py`) |
+| `POST /api/system/performance` | Save `performance_preset` (`auto` / `eco` / `balanced` / `performance`) atomically and evict excess warm windows | Atomic temp-file write + `os.replace` on `apps.json` (+ `xdotool windowclose` if trimming) |
 | `POST /api/system/browser` | Launch dedicated TV profile as normal browser window (login, extensions, adblock) | `pkill -f <profile_dir>` + `Popen([browser, --user-data-dir, --no-first-run, --no-default-browser-check, --start-maximized])` |
 | `POST /api/system/standby` | Turn display off while keeping API online | Best-effort `playerctl pause` + `pkill -f <profile_dir>` + `kscreen-doctor --dpms off` (Wayland) / `xset dpms force off` (X11) |
 | `POST /api/system/wake` | Turn display back on | `kscreen-doctor --dpms on` (Wayland) / `xset dpms force on` + `xset s reset` (X11) |

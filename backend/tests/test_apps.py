@@ -423,3 +423,223 @@ def test_search_app_wakes_display_if_asleep(
         assert ["kscreen-doctor", "--dpms", "on"] in seen
         assert client.get("/api/apps").json()["screen_asleep"] is False
 
+
+def _set_x11_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.setenv("DISPLAY", ":0.0")
+    monkeypatch.setenv("XDG_SESSION_TYPE", "x11")
+
+
+def test_x11_persistent_windows_switch_focus_pid_filter_and_lru_evict(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_x11_env(monkeypatch)
+    expected_profile = os.path.normpath(os.path.expanduser("~/.tv-profile"))
+    commands: list[list[str]] = []
+    # Include a foreign personal-Chrome window (999 -> pid 9999) for YouTube to verify PID scoping
+    windows: dict[str, list[tuple[str, str]]] = {
+        r"^www\.youtube\.com(_|$)": [("999", "9999")],
+    }
+    pid_lookup = {"999": "9999", "101": "4200", "102": "4200", "103": "4200"}
+    next_win_by_host = {
+        "www.youtube.com": (r"^www\.youtube\.com(_|$)", ("101", "4200")),
+        "open.spotify.com": (r"^open\.spotify\.com(_|$)", ("102", "4200")),
+        "www.crunchyroll.com": (r"^www\.crunchyroll\.com(_|$)", ("103", "4200")),
+    }
+
+    def fake_run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        assert kwargs["shell"] is False
+        commands.append(args)
+        if args == ["pkill", "-f", expected_profile]:
+            return subprocess.CompletedProcess(args=args, returncode=1, stdout="", stderr="")
+        if args == ["pgrep", "-f", expected_profile]:
+            return subprocess.CompletedProcess(args=args, returncode=0, stdout="4200\n", stderr="")
+        if args == ["playerctl", "pause"]:
+            return subprocess.CompletedProcess(args=args, returncode=0, stdout="", stderr="")
+        if args[:4] == ["xdotool", "search", "--onlyvisible", "--classname"]:
+            entries = windows.get(args[4], [])
+            if not entries:
+                return subprocess.CompletedProcess(args=args, returncode=1, stdout="", stderr="")
+            stdout = "\n".join(win_id for win_id, _ in entries) + "\n"
+            return subprocess.CompletedProcess(args=args, returncode=0, stdout=stdout, stderr="")
+        if args[:2] == ["xdotool", "getwindowpid"]:
+            return subprocess.CompletedProcess(
+                args=args,
+                returncode=0,
+                stdout=f"{pid_lookup[args[2]]}\n",
+                stderr="",
+            )
+        if args[:2] in (["xdotool", "windowactivate"], ["xdotool", "windowclose"]):
+            return subprocess.CompletedProcess(args=args, returncode=0, stdout="", stderr="")
+        raise AssertionError(f"Unexpected command: {args}")
+
+    def fake_popen(args: list[str], **kwargs: object) -> MagicMock:
+        assert kwargs["shell"] is False
+        for host, (pattern, entry) in next_win_by_host.items():
+            if any(host in part for part in args):
+                windows.setdefault(pattern, []).append(entry)
+        return MagicMock()
+
+    with (
+        patch("app.services.linux_ctrl.shutil.which", return_value="/usr/bin/xdotool"),
+        patch("app.services.memory_profile.get_total_ram_mb", return_value=3892),
+        patch("app.services.linux_ctrl.subprocess.run", side_effect=fake_run),
+        patch("app.services.linux_ctrl.subprocess.Popen", side_effect=fake_popen) as mock_popen,
+    ):
+        # 1. Cold start launches cleanly via open_platform (pkill + Popen)
+        first = client.post("/api/apps/youtube")
+        assert first.json() == {"status": "launched", "app_id": "youtube"}
+        assert ["pkill", "-f", expected_profile] in commands
+        assert mock_popen.call_count == 1
+
+        # 2. Second platform opens without pkill and pauses active playback
+        commands.clear()
+        second = client.post("/api/apps/spotify")
+        assert second.json() == {"status": "launched", "app_id": "spotify"}
+        assert ["pkill", "-f", expected_profile] not in commands
+        assert ["playerctl", "pause"] in commands
+        assert mock_popen.call_count == 2
+        assert client.get("/api/apps").json()["open_app_ids"] == ["youtube", "spotify"]
+
+        # 3. Returning to YouTube activates TV-profile window 101 (ignoring foreign window 999)
+        commands.clear()
+        refocus = client.post("/api/apps/youtube")
+        assert refocus.json() == {"status": "focused", "app_id": "youtube"}
+        assert ["playerctl", "pause"] in commands
+        assert ["xdotool", "windowactivate", "101"] in commands
+        assert ["xdotool", "windowactivate", "999"] not in commands
+        assert mock_popen.call_count == 2
+        assert client.get("/api/apps").json()["open_app_ids"] == ["spotify", "youtube"]
+
+        # 4. Opening a 3rd platform under balanced (max 2) evicts oldest window (spotify: 102)
+        commands.clear()
+        third = client.post("/api/apps/crunchyroll")
+        assert third.json() == {"status": "launched", "app_id": "crunchyroll"}
+        assert ["pkill", "-f", expected_profile] not in commands
+        assert ["xdotool", "windowclose", "102"] in commands
+        assert ["xdotool", "windowclose", "101"] not in commands
+        assert client.get("/api/apps").json()["open_app_ids"] == ["youtube", "crunchyroll"]
+
+
+def test_x11_persistent_force_reload_and_search_close_only_target_window(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_x11_env(monkeypatch)
+    expected_profile = os.path.normpath(os.path.expanduser("~/.tv-profile"))
+    commands: list[list[str]] = []
+    windows = {
+        r"^www\.youtube\.com(_|$)": "201",
+        r"^open\.spotify\.com(_|$)": "202",
+    }
+
+    def fake_run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        commands.append(args)
+        if args == ["pkill", "-f", expected_profile]:
+            return subprocess.CompletedProcess(args=args, returncode=1, stdout="", stderr="")
+        if args == ["pgrep", "-f", expected_profile]:
+            return subprocess.CompletedProcess(args=args, returncode=0, stdout="4300\n", stderr="")
+        if args == ["playerctl", "pause"]:
+            return subprocess.CompletedProcess(args=args, returncode=0, stdout="", stderr="")
+        if args[:4] == ["xdotool", "search", "--onlyvisible", "--classname"]:
+            win_id = windows.get(args[4])
+            if win_id:
+                return subprocess.CompletedProcess(args=args, returncode=0, stdout=f"{win_id}\n", stderr="")
+            return subprocess.CompletedProcess(args=args, returncode=1, stdout="", stderr="")
+        if args[:2] == ["xdotool", "getwindowpid"]:
+            return subprocess.CompletedProcess(args=args, returncode=0, stdout="4300\n", stderr="")
+        if args[:2] == ["xdotool", "windowclose"]:
+            return subprocess.CompletedProcess(args=args, returncode=0, stdout="", stderr="")
+        raise AssertionError(f"Unexpected command: {args}")
+
+    with (
+        patch("app.services.linux_ctrl.shutil.which", return_value="/usr/bin/xdotool"),
+        patch("app.services.memory_profile.get_total_ram_mb", return_value=8192),
+        patch("app.services.linux_ctrl.subprocess.run", side_effect=fake_run),
+        patch("app.services.linux_ctrl.subprocess.Popen", return_value=MagicMock()),
+    ):
+        assert client.post("/api/apps/youtube").status_code == 200
+        assert client.post("/api/apps/spotify", params={"force": "true"}).status_code == 200
+
+        commands.clear()
+        reload_resp = client.post("/api/apps/youtube", params={"force": "true"})
+        assert reload_resp.json() == {"status": "launched", "app_id": "youtube"}
+        assert ["xdotool", "windowclose", "201"] in commands
+        assert ["xdotool", "windowclose", "202"] not in commands
+        assert ["pkill", "-f", expected_profile] not in commands
+
+        commands.clear()
+        search_resp = client.post("/api/apps/spotify/search", json={"query": "Daft Punk"})
+        assert search_resp.status_code == 200
+        assert ["playerctl", "pause"] in commands
+        assert ["xdotool", "windowclose", "202"] in commands
+        assert ["xdotool", "windowclose", "201"] not in commands
+        assert ["pkill", "-f", expected_profile] not in commands
+        assert client.get("/api/apps").json()["open_app_ids"] == ["youtube", "spotify"]
+
+
+def test_x11_launch_after_full_browser_uses_pkill_clean_restart(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_x11_env(monkeypatch)
+    expected_profile = os.path.normpath(os.path.expanduser("~/.tv-profile"))
+    commands: list[list[str]] = []
+
+    def fake_run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        commands.append(args)
+        return subprocess.CompletedProcess(args=args, returncode=0, stdout="4400\n", stderr="")
+
+    with (
+        patch("app.services.linux_ctrl.shutil.which", return_value="/usr/bin/xdotool"),
+        patch("app.services.memory_profile.get_total_ram_mb", return_value=8192),
+        patch("app.services.linux_ctrl.subprocess.run", side_effect=fake_run),
+        patch("app.services.linux_ctrl.subprocess.Popen", return_value=MagicMock()),
+    ):
+        assert client.post("/api/system/browser").status_code == 200
+        commands.clear()
+        assert client.post("/api/apps/netflix").status_code == 200
+
+    assert commands == [["pkill", "-f", expected_profile]]
+
+
+@pytest.mark.parametrize(
+    ("session", "ram_mb"),
+    [
+        ("x11", 2048),
+        ("wayland", 8192),
+    ],
+)
+def test_eco_ram_or_wayland_falls_back_to_single_window_pkill(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    session: str,
+    ram_mb: int,
+) -> None:
+    if session == "x11":
+        _set_x11_env(monkeypatch)
+    else:
+        monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+        monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+
+    expected_profile = os.path.normpath(os.path.expanduser("~/.tv-profile"))
+    commands: list[list[str]] = []
+
+    def fake_run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        commands.append(args)
+        return subprocess.CompletedProcess(args=args, returncode=0, stdout="4500\n", stderr="")
+
+    with (
+        patch("app.services.linux_ctrl.shutil.which", return_value="/usr/bin/xdotool"),
+        patch("app.services.memory_profile.get_total_ram_mb", return_value=ram_mb),
+        patch("app.services.linux_ctrl.subprocess.run", side_effect=fake_run),
+        patch("app.services.linux_ctrl.subprocess.Popen", return_value=MagicMock()),
+    ):
+        assert client.post("/api/apps/youtube").status_code == 200
+        commands.clear()
+        assert client.post("/api/apps/spotify").status_code == 200
+        assert commands == [["pkill", "-f", expected_profile]]
+        assert client.get("/api/apps").json()["open_app_ids"] == ["spotify"]
+
+

@@ -1,6 +1,7 @@
 {
   "browser_bin": "google-chrome",
   "profile_dir": "~/.tv-profile",
+  "performance_preset": "auto",
   "apps": [
     {
       "id": "netflix",

@@ -6,6 +6,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 VolumeDelta = Literal["+5%", "-5%", "+10%", "-10%"]
 ALLOWED_VOLUME_DELTAS: frozenset[str] = frozenset(get_args(VolumeDelta))
 
+PerformancePreset = Literal["eco", "balanced", "performance"]
+PerformanceMode = Literal["auto", "eco", "balanced", "performance"]
+
 MouseButton = Literal["left", "right", "middle", "double"]
 ALLOWED_MOUSE_BUTTONS: frozenset[str] = frozenset(get_args(MouseButton))
 
@@ -96,6 +99,8 @@ class AppsConfig(BaseModel):
 
     browser_bin: str
     profile_dir: str = Field(min_length=1)
+    performance_preset: PerformanceMode = "auto"
+    max_open_apps: int | None = Field(default=None, ge=1, le=8)
     apps: list[AppEntry]
 
     @field_validator("browser_bin")
@@ -140,7 +145,24 @@ class AppsListResponse(BaseModel):
     status: Literal["ok"] = "ok"
     apps: list[AppEntry]
     active_app_id: str | None = None
+    open_app_ids: list[str] = Field(default_factory=list)
     screen_asleep: bool = False
+
+
+class PerformanceStatusResponse(BaseModel):
+    status: Literal["ok"] = "ok"
+    configured_mode: PerformanceMode
+    preset: PerformancePreset
+    max_open_apps: int
+    total_ram_mb: int | None
+    persistent_windows: bool
+    open_app_ids: list[str] = Field(default_factory=list)
+
+
+class PerformanceUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mode: PerformanceMode
 
 
 class LaunchAppResponse(BaseModel):

@@ -35,6 +35,8 @@ def test_pin_disabled_by_default_and_for_whitespace(
         ("POST", "/api/media/volume", {"delta": "+5%"}),
         ("GET", "/api/media/audio-outputs", None),
         ("POST", "/api/media/audio-output", {"id": "sink:test"}),
+        ("GET", "/api/system/performance", None),
+        ("POST", "/api/system/performance", {"mode": "eco"}),
         ("POST", "/api/system/browser", None),
         ("POST", "/api/system/standby", None),
         ("POST", "/api/system/wake", None),

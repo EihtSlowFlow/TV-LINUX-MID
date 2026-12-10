@@ -121,6 +121,7 @@ export default function App() {
   const [isLoadingApps, setIsLoadingApps] = useState(true);
   const [appsLoadError, setAppsLoadError] = useState(null);
   const [activeAppId, setActiveAppId] = useState(null);
+  const [openAppIds, setOpenAppIds] = useState([]);
   const [screenAsleep, setScreenAsleep] = useState(false);
   const [launchingAppId, setLaunchingAppId] = useState(null);
   const [isSearchingApp, setIsSearchingApp] = useState(false);
@@ -199,6 +200,7 @@ export default function App() {
       const state = await fetchApps();
       setApps(state.apps);
       setActiveAppId(state.activeAppId);
+      setOpenAppIds(state.openAppIds);
       setScreenAsleep(state.screenAsleep);
       setIsPinModalOpen(false);
       setPinModalError(null);
@@ -246,10 +248,32 @@ export default function App() {
     return saved;
   }, []);
 
+  const syncOpenApps = useCallback(async () => {
+    try {
+      const state = await fetchApps();
+      setActiveAppId(state.activeAppId);
+      setOpenAppIds(state.openAppIds);
+      setScreenAsleep(state.screenAsleep);
+    } catch {
+      // Keep optimistic activeAppId if the follow-up sync fails transiently
+    }
+  }, []);
+
+  const handleCloseMenu = useCallback(() => {
+    setIsMenuOpen(false);
+  }, []);
+
+  const handlePerformanceUpdated = useCallback((status) => {
+    if (Array.isArray(status?.open_app_ids)) {
+      setOpenAppIds(status.open_app_ids);
+    }
+  }, []);
+
   const handleLock = useCallback(() => {
     clearStoredPin();
     setApps([]);
     setActiveAppId(null);
+    setOpenAppIds([]);
     setPinModalError(null);
     setIsPinModalOpen(true);
   }, []);
@@ -380,13 +404,14 @@ export default function App() {
           onSuccess: () => {
             setActiveAppId(entry.id);
             setScreenAsleep(false);
+            syncOpenApps();
           },
         });
       } finally {
         setLaunchingAppId(null);
       }
     },
-    [launchingAppId, runCommand],
+    [launchingAppId, runCommand, syncOpenApps],
   );
 
   const handleSearchApp = useCallback(
@@ -400,13 +425,14 @@ export default function App() {
           onSuccess: () => {
             setActiveAppId(entry.id);
             setScreenAsleep(false);
+            syncOpenApps();
           },
         });
       } finally {
         setIsSearchingApp(false);
       }
     },
-    [isSearchingApp, launchingAppId, runCommand],
+    [isSearchingApp, launchingAppId, runCommand, syncOpenApps],
   );
 
   const handleOpenBrowser = useCallback(async () => {
@@ -418,6 +444,7 @@ export default function App() {
         errorMessage: 'No se pudo abrir el navegador',
         onSuccess: () => {
           setActiveAppId(null);
+          setOpenAppIds([]);
           setScreenAsleep(false);
         },
       });
@@ -434,6 +461,7 @@ export default function App() {
         errorMessage: 'No se pudo apagar la pantalla',
         onSuccess: () => {
           setActiveAppId(null);
+          setOpenAppIds([]);
           setScreenAsleep(true);
         },
       });
@@ -464,6 +492,7 @@ export default function App() {
       });
       if (ok) {
         setActiveAppId(null);
+        setOpenAppIds([]);
         setScreenAsleep(false);
         setConnectionStatus('offline');
       }
@@ -481,6 +510,7 @@ export default function App() {
       });
       if (ok) {
         setActiveAppId(null);
+        setOpenAppIds([]);
         setScreenAsleep(false);
         setConnectionStatus('offline');
       }
@@ -661,6 +691,7 @@ export default function App() {
                 isLoading={isLoadingApps}
                 isOffline={controlsDisabled || isSearchingApp}
                 activeAppId={activeAppId}
+                openAppIds={openAppIds}
                 launchingAppId={launchingAppId}
                 loadError={appsLoadError}
                 onLaunch={(entry) => handleLaunchApp(entry)}
@@ -739,8 +770,9 @@ export default function App() {
         wallpaper={wallpaper}
         isBusy={pendingPowerAction !== null}
         isOpeningBrowser={isOpeningBrowser}
-        onClose={() => setIsMenuOpen(false)}
+        onClose={handleCloseMenu}
         onWallpaperChange={handleWallpaperChange}
+        onPerformanceUpdated={handlePerformanceUpdated}
         onOpenBrowser={handleOpenBrowser}
         onStandby={handleStandby}
         onWake={handleWake}
