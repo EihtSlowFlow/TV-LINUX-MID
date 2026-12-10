@@ -19,10 +19,13 @@ import {
   ApiError,
   fetchAudioOutputs,
   fetchPerformanceStatus,
+  fetchPowerSavingStatus,
   selectAudioOutput,
   updatePerformancePreset,
+  updatePowerSaving,
 } from '../api/client.js';
 import { PowerBar } from './PowerBar.jsx';
+import { PowerSavingModal } from './PowerSavingModal.jsx';
 import {
   DEFAULT_DIM_PERCENT,
   MAX_BLUR_PX,
@@ -103,6 +106,11 @@ export function MenuDrawer({
   const [isLoadingPerf, setIsLoadingPerf] = useState(false);
   const [perfError, setPerfError] = useState(null);
   const [savingPerfMode, setSavingPerfMode] = useState(null);
+  const [powerSaving, setPowerSaving] = useState(null);
+  const [isLoadingPowerSaving, setIsLoadingPowerSaving] = useState(false);
+  const [powerSavingError, setPowerSavingError] = useState(null);
+  const [pendingPowerSaving, setPendingPowerSaving] = useState(null);
+  const [isSavingPowerSaving, setIsSavingPowerSaving] = useState(false);
   const [isProcessingImage, setIsProcessingImage] = useState(false);
   const closeButtonRef = useRef(null);
   const fileInputRef = useRef(null);
@@ -153,14 +161,38 @@ export function MenuDrawer({
     }
   }, [isOffline, onAuthError, onClose, onPerformanceUpdated]);
 
+  const loadPowerSavingStatus = useCallback(async () => {
+    if (isOffline) return;
+    setIsLoadingPowerSaving(true);
+    setPowerSavingError(null);
+    try {
+      const status = await fetchPowerSavingStatus();
+      setPowerSaving(status);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        setPendingPowerSaving(null);
+        onClose();
+        onAuthError(error);
+        return;
+      }
+      setPowerSavingError('No se pudo leer el ahorro de energía.');
+    } finally {
+      setIsLoadingPowerSaving(false);
+    }
+  }, [isOffline, onAuthError, onClose]);
+
   useEffect(() => {
     const justOpened = isOpen && !wasOpenRef.current;
     wasOpenRef.current = isOpen;
-    if (!justOpened) return;
+    if (!justOpened) {
+      if (!isOpen) setPendingPowerSaving(null);
+      return;
+    }
     closeButtonRef.current?.focus();
     loadAudioOutputs();
     loadPerformanceStatus();
-  }, [isOpen, loadAudioOutputs, loadPerformanceStatus]);
+    loadPowerSavingStatus();
+  }, [isOpen, loadAudioOutputs, loadPerformanceStatus, loadPowerSavingStatus]);
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -171,7 +203,9 @@ export function MenuDrawer({
         !isBusy &&
         !isOpeningBrowser &&
         switchingId === null &&
-        savingPerfMode === null
+        savingPerfMode === null &&
+        pendingPowerSaving === null &&
+        !isSavingPowerSaving
       ) {
         onClose();
       }
@@ -179,7 +213,49 @@ export function MenuDrawer({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, isBusy, isOpeningBrowser, switchingId, savingPerfMode, onClose]);
+  }, [
+    isOpen,
+    isBusy,
+    isOpeningBrowser,
+    switchingId,
+    savingPerfMode,
+    pendingPowerSaving,
+    isSavingPowerSaving,
+    onClose,
+  ]);
+
+  async function handleConfirmPowerSaving() {
+    if (isOffline || isSavingPowerSaving || typeof pendingPowerSaving !== 'boolean') return;
+    const targetEnabled = pendingPowerSaving;
+    setIsSavingPowerSaving(true);
+    setPowerSavingError(null);
+    try {
+      const updated = await updatePowerSaving(targetEnabled);
+      setPowerSaving(updated);
+      setPendingPowerSaving(null);
+      onHaptic?.();
+      onNotify(
+        targetEnabled ? 'Ahorro de energía activado' : 'Ahorro de energía desactivado',
+        'success',
+      );
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        setPendingPowerSaving(null);
+        onClose();
+        onAuthError(error);
+        return;
+      }
+      setPendingPowerSaving(null);
+      onNotify(
+        error instanceof ApiError && error.status === 501
+          ? 'Disponible solo en XFCE (X11)'
+          : 'No se pudo cambiar el ahorro de energía',
+        'error',
+      );
+    } finally {
+      setIsSavingPowerSaving(false);
+    }
+  }
 
   async function handleSelectPerformance(option) {
     if (isOffline || savingPerfMode !== null) return;
@@ -263,7 +339,14 @@ export function MenuDrawer({
     <div
       className="fixed inset-0 z-40 flex bg-black/70 backdrop-blur-xs"
       onClick={() => {
-        if (!isBusy && !isOpeningBrowser && switchingId === null && savingPerfMode === null) {
+        if (
+          !isBusy &&
+          !isOpeningBrowser &&
+          switchingId === null &&
+          savingPerfMode === null &&
+          pendingPowerSaving === null &&
+          !isSavingPowerSaving
+        ) {
           onClose();
         }
       }}
@@ -494,6 +577,84 @@ export function MenuDrawer({
             )}
           </section>
 
+          <section aria-label="Ahorro de energía" className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <h3 className="text-xs font-semibold tracking-wider text-slate-400 uppercase">
+                Ahorro de energía
+              </h3>
+              {powerSaving && (
+                <span
+                  className={`text-[10px] font-semibold ${
+                    !powerSaving.supported
+                      ? 'text-slate-500'
+                      : powerSaving.enabled
+                        ? 'text-emerald-300'
+                        : 'text-sky-300'
+                  }`}
+                >
+                  {!powerSaving.supported
+                    ? 'Solo XFCE'
+                    : powerSaving.enabled
+                      ? 'Activado'
+                      : 'Desactivado'}
+                </span>
+              )}
+            </div>
+
+            {isLoadingPowerSaving && !powerSaving ? (
+              <div
+                className="h-11 animate-pulse rounded-xl border border-slate-800 bg-slate-900/70"
+                aria-busy="true"
+              />
+            ) : powerSavingError && !powerSaving ? (
+              <p className="rounded-2xl border border-slate-800 bg-slate-900/60 px-3.5 py-2.5 text-xs text-slate-300">
+                {powerSavingError}
+              </p>
+            ) : powerSaving && !powerSaving.supported ? (
+              <p className="rounded-2xl border border-slate-800 bg-slate-900/60 px-3.5 py-2.5 text-xs text-slate-400">
+                Disponible solo en Linux con XFCE (X11).
+              </p>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={isOffline || isSavingPowerSaving || !powerSaving || powerSaving.enabled === true}
+                    aria-pressed={powerSaving?.enabled === true}
+                    onClick={() => setPendingPowerSaving(true)}
+                    className={`flex min-h-11 touch-manipulation items-center justify-center rounded-xl border px-3 text-xs font-semibold transition select-none active:scale-95 ${
+                      powerSaving?.enabled === true
+                        ? 'border-emerald-400/60 bg-emerald-950/40 text-emerald-100 disabled:opacity-100'
+                        : 'border-slate-800 bg-slate-900/80 text-slate-300 hover:text-white disabled:opacity-45'
+                    }`}
+                  >
+                    Activar ahorro
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isOffline || isSavingPowerSaving || !powerSaving || powerSaving.enabled === false}
+                    aria-pressed={powerSaving?.enabled === false}
+                    onClick={() => setPendingPowerSaving(false)}
+                    className={`flex min-h-11 touch-manipulation items-center justify-center rounded-xl border px-3 text-xs font-semibold transition select-none active:scale-95 ${
+                      powerSaving?.enabled === false
+                        ? 'border-sky-400/70 bg-slate-800 text-white disabled:opacity-100'
+                        : 'border-slate-800 bg-slate-900/80 text-slate-300 hover:text-white disabled:opacity-45'
+                    }`}
+                  >
+                    Desactivar ahorro
+                  </button>
+                </div>
+                {powerSaving?.supported && (
+                  <p className="px-1 text-[11px] leading-snug text-slate-400">
+                    {powerSaving.enabled
+                      ? 'Apagado por inactividad y bloqueo con contraseña activos.'
+                      : 'Modo TV: sin cortes automáticos ni bloqueo tras Reposo TV.'}
+                  </p>
+                )}
+              </>
+            )}
+          </section>
+
           <section aria-label="Fondo del control" className="space-y-2.5">
             <div className="flex items-center justify-between px-1">
               <h3 className="text-xs font-semibold tracking-wider text-slate-400 uppercase">
@@ -685,6 +846,15 @@ export function MenuDrawer({
           </div>
         </div>
       </aside>
+
+      <PowerSavingModal
+        targetEnabled={pendingPowerSaving}
+        hasBackup={Boolean(powerSaving?.has_backup)}
+        pinRequired={pinRequired}
+        isSaving={isSavingPowerSaving}
+        onCancel={() => setPendingPowerSaving(null)}
+        onConfirm={handleConfirmPowerSaving}
+      />
     </div>
   );
 }

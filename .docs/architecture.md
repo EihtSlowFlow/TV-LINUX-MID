@@ -13,10 +13,11 @@
 - `backend/app/routers/`: HTTP/WebSocket route handlers (`apps.py`, `media.py`, `system.py`, `input.py`).
 - `backend/app/services/linux_ctrl.py`: Isolated OS command wrappers (`subprocess`).
 - `backend/app/services/memory_profile.py`: Pure host RAM probe (`/proc/meminfo`) and window-retention preset resolver (`eco` / `balanced` / `performance`).
+- `backend/app/services/power_profile.py`: Optional XFCE X11 idle-blanking and screen-locker manager (`xfconf-query`, `gsettings`, managed autostart overrides, `0600` backup compatible with `deploy/install.sh --tv-mode`).
 - `backend/config/apps.json`: User-editable list of streaming platforms, browser settings, and optional `performance_preset` / `max_open_apps`.
 - `backend/tests/`: Automated `pytest` suite with mocked `subprocess` calls.
 - `frontend/src/api/client.js`: Centralized `fetch` client targeting `/api/*`.
-- `frontend/src/components/`: Mobile-first remote UI (`AppGrid.jsx`, `SearchBar.jsx`, `MediaControls.jsx`, `PowerBar.jsx`, `TouchpadPanel.jsx`, `MenuDrawer.jsx`, `PinModal.jsx`).
+- `frontend/src/components/`: Mobile-first remote UI (`AppGrid.jsx`, `SearchBar.jsx`, `MediaControls.jsx`, `PowerBar.jsx`, `PowerSavingModal.jsx`, `TouchpadPanel.jsx`, `MenuDrawer.jsx`, `PinModal.jsx`).
 - `deploy/`: `tv-remote.service` (`systemd --user`), `start-session.sh` (XDG autostart session env sync), and `install.sh` (with `--check` diagnostics).
 
 ## Runtime modes
@@ -41,6 +42,8 @@
 | `POST /api/media/audio-output` | Switch default output against live allowlist and move active streams (`{"id": "..."}`) | `pactl set-default-sink` / `set-card-profile` + `move-sink-input` |
 | `GET /api/system/performance` | Return calibrated RAM preset, effective `max_open_apps`, X11 persistence flag, and `open_app_ids` | Reads `backend/config/apps.json` and `/proc/meminfo` (`memory_profile.py`) |
 | `POST /api/system/performance` | Save `performance_preset` (`auto` / `eco` / `balanced` / `performance`) atomically and evict excess warm windows | Atomic temp-file write + `os.replace` on `apps.json` (+ `xdotool windowclose` if trimming) |
+| `GET /api/system/power-saving` | Check whether XFCE X11 idle blanking and screen locking are supported and enabled | Read-only `xfconf-query`, `gsettings`, `pgrep -x`, and backup presence check |
+| `POST /api/system/power-saving` | Toggle XFCE X11 power-saving / screen locker (`{"enabled": true \| false}`, returns `501` outside XFCE X11) | `xfconf-query`, `gsettings`, atomic `0600` `~/.config/tv-remote-power-backup.json`, managed `~/.config/autostart/` overrides, `pkill -x`, and `xset` |
 | `POST /api/system/browser` | Launch dedicated TV profile as normal browser window (login, extensions, adblock) | `pkill -f <profile_dir>` + `Popen([browser, --user-data-dir, --no-first-run, --no-default-browser-check, --start-maximized])` |
 | `POST /api/system/standby` | Turn display off while keeping API online | Best-effort `playerctl pause` + `pkill -f <profile_dir>` + `kscreen-doctor --dpms off` (Wayland) / `xset dpms force off` (X11) |
 | `POST /api/system/wake` | Turn display back on | `kscreen-doctor --dpms on` (Wayland) / `xset dpms force on` + `xset s reset` (X11) |

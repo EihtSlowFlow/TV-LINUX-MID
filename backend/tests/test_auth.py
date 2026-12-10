@@ -37,6 +37,8 @@ def test_pin_disabled_by_default_and_for_whitespace(
         ("POST", "/api/media/audio-output", {"id": "sink:test"}),
         ("GET", "/api/system/performance", None),
         ("POST", "/api/system/performance", {"mode": "eco"}),
+        ("GET", "/api/system/power-saving", None),
+        ("POST", "/api/system/power-saving", {"enabled": False}),
         ("POST", "/api/system/browser", None),
         ("POST", "/api/system/standby", None),
         ("POST", "/api/system/wake", None),

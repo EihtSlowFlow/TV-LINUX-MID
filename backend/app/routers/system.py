@@ -1,8 +1,14 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 
 from app.auth import require_pin
-from app.schemas import ActionResponse, PerformanceStatusResponse, PerformanceUpdateRequest
-from app.services import linux_ctrl
+from app.schemas import (
+    ActionResponse,
+    PerformanceStatusResponse,
+    PerformanceUpdateRequest,
+    PowerSavingStatusResponse,
+    PowerSavingUpdateRequest,
+)
+from app.services import linux_ctrl, power_profile
 
 router = APIRouter(prefix="/api/system", tags=["system"], dependencies=[Depends(require_pin)])
 
@@ -29,6 +35,34 @@ def get_performance() -> PerformanceStatusResponse:
 @router.post("/performance", response_model=PerformanceStatusResponse)
 def set_performance(payload: PerformanceUpdateRequest) -> PerformanceStatusResponse:
     return _build_performance_response(linux_ctrl.update_performance_preset(payload.mode))
+
+
+def _build_power_saving_response(
+    state: power_profile.PowerSavingStatus,
+) -> PowerSavingStatusResponse:
+    return PowerSavingStatusResponse(
+        supported=state.supported,
+        enabled=state.enabled,
+        has_backup=state.has_backup,
+        active_lockers=state.active_lockers,
+    )
+
+
+@router.get("/power-saving", response_model=PowerSavingStatusResponse)
+def get_power_saving() -> PowerSavingStatusResponse:
+    return _build_power_saving_response(power_profile.get_power_saving_status())
+
+
+@router.post("/power-saving", response_model=PowerSavingStatusResponse)
+def set_power_saving(payload: PowerSavingUpdateRequest) -> PowerSavingStatusResponse:
+    try:
+        state = power_profile.set_power_saving(payload.enabled)
+    except power_profile.PowerSavingUnsupportedError as exc:
+        raise HTTPException(
+            status_code=501,
+            detail="Power-saving control is only supported on XFCE X11",
+        ) from exc
+    return _build_power_saving_response(state)
 
 
 @router.post("/browser", response_model=ActionResponse)

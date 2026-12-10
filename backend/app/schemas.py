@@ -165,6 +165,20 @@ class PerformanceUpdateRequest(BaseModel):
     mode: PerformanceMode
 
 
+class PowerSavingStatusResponse(BaseModel):
+    status: Literal["ok"] = "ok"
+    supported: bool
+    enabled: bool | None
+    has_backup: bool = False
+    active_lockers: list[str] = Field(default_factory=list)
+
+
+class PowerSavingUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+
+
 class LaunchAppResponse(BaseModel):
     status: Literal["launched", "focused", "already_running"] = "launched"
     app_id: str

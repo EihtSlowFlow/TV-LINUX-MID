@@ -192,6 +192,14 @@ export function updatePerformancePreset(mode) {
   return postAction('/system/performance', { mode });
 }
 
+export function fetchPowerSavingStatus() {
+  return request('/system/power-saving');
+}
+
+export function updatePowerSaving(enabled) {
+  return postAction('/system/power-saving', { enabled });
+}
+
 export function standbyDisplay() {
   return postAction('/system/standby');
 }
