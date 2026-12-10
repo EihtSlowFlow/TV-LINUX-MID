@@ -78,7 +78,9 @@ sudo apt-get install -y nodejs
 - `--skip-apt`: omite `apt-get` y `avahi-daemon` (útil para actualizaciones rápidas).
 - `--skip-build`: omite `npm ci && npm run build` (útil si copiaste `frontend/dist/` desde otra PC).
 - `--configure-ufw`: si `ufw` está activo, habilita TCP `8000` **solo** para `192.168.0.0/16`.
-- `--check`: ejecuta un diagnóstico de solo lectura (servicio, `DISPLAY`/`XAUTHORITY` reales del proceso, autostart, binarios, red y `/api/health`).
+- `--tv-mode`: *(opt-in, solo para notebooks dedicadas al TV con XFCE)* desactiva el apagado automático por inactividad (manteniendo DPMS activo para `Reposo TV`), deshabilita `light-locker` / `xfce4-screensaver` a nivel usuario (sin `sudo`) y guarda respaldo previo en `~/.config/tv-remote-power-backup.json`.
+- `--restore-tv-mode`: revierte los ajustes de energía/bloqueo guardados por `--tv-mode` (o aplica valores estándar de XFCE si no existe respaldo) y sale.
+- `--check`: ejecuta un diagnóstico de solo lectura (servicio, `DISPLAY`/`XAUTHORITY` reales del proceso, autostart, calibración RAM, bloqueador de pantalla activo, binarios, red y `/api/health`).
 
 El script es **idempotente**: volver a correrlo **no pisa** `backend/config/apps.json`. Además instala un hook XDG en `~/.config/autostart/tv-remote.desktop` (`deploy/start-session.sh`) para sincronizar `DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY` y audio al entrar al escritorio (clave en **Linux Mint XFCE / LightDM**) y mostrar una notificación nativa temporal (`notify-send`, no bloqueante) confirmando que el servidor inició junto con las URLs (`http://<host>.local:8000` e IP LAN). Podés pasar `--no-notify` si ejecutás `start-session.sh` sin notificación.
 
@@ -149,7 +151,7 @@ sudo systemctl restart systemd-logind
 
 ### 2. Auto-login, Wi-Fi automático y sin bloqueo de pantalla
 Al ser un equipo exclusivo de living, activar el inicio de sesión automático permite que ante un reinicio o corte de luz vuelva directo al escritorio y `tv-remote.service` arranque solo:
-- **Linux Mint XFCE:** *Menú → Ventana de inicio de sesión → Usuarios → Inicio de sesión automático*, y desactivar bloqueo en *Administrador de energía* / *Light Locker* (también en *Sesión e inicio → Autoarranque de aplicaciones* verificá que **Linux TV Remote Session Sync** esté tildado).
+- **Linux Mint XFCE:** *Menú → Ventana de inicio de sesión → Usuarios → Inicio de sesión automático*, y ejecutá `./deploy/install.sh --skip-apt --skip-build --tv-mode` para desactivar los timers de apagado y el bloqueo de pantalla (`light-locker` / `xfce4-screensaver`) que de otro modo pediría contraseña segundos después de usar `Reposo TV` *(reversible con `--restore-tv-mode`)*. Verificá también en *Sesión e inicio → Autoarranque de aplicaciones* que **Linux TV Remote Session Sync** esté tildado.
 - **Wi-Fi automático tras auto-login (importante):** en *Conexiones de red* (icono de Wi-Fi) → editá tu red → pestaña **General** → activá **"Todos los usuarios pueden conectarse a esta red"**. Si no, NetworkManager espera que desbloquees el depósito de claves y no se conecta al reiniciar.
 - **Si Chrome pide contraseña del depósito de claves tras auto-login (XFCE):** abrí *Contraseñas y claves* (`seahorse`) → clic derecho en *Inicio de sesión* → *Cambiar contraseña* y dejala vacía *(solo recomendable en una notebook dedicada exclusivamente al TV)*.
 - **Kubuntu (KDE Plasma):** *Preferencias del Sistema → Pantalla de inicio de sesión (SDDM) → Comportamiento → Iniciar sesión automáticamente*, y desactivar bloqueo en *Bloqueo de pantalla*.

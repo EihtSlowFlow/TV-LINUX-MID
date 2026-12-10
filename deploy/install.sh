@@ -16,6 +16,10 @@ USER_SYSTEMD_DIR="${CONFIG_BASE}/systemd/user"
 INSTALLED_UNIT="${USER_SYSTEMD_DIR}/tv-remote.service"
 AUTOSTART_DIR="${CONFIG_BASE}/autostart"
 INSTALLED_AUTOSTART="${AUTOSTART_DIR}/tv-remote.desktop"
+LIGHT_LOCKER_AUTOSTART="${AUTOSTART_DIR}/light-locker.desktop"
+XFCE_SCREENSAVER_AUTOSTART="${AUTOSTART_DIR}/xfce4-screensaver.desktop"
+TV_MODE_BACKUP="${CONFIG_BASE}/tv-remote-power-backup.json"
+TV_MODE_MARKER="# Managed by Linux TV Remote (--tv-mode)"
 ENV_FILE="${HOME}/.config/tv-remote.env"
 SERVICE_NAME="tv-remote.service"
 
@@ -23,6 +27,8 @@ SKIP_APT=0
 SKIP_BUILD=0
 CONFIGURE_UFW=0
 CHECK_ONLY=0
+ENABLE_TV_MODE=0
+RESTORE_TV_MODE=0
 
 usage() {
   cat <<'EOF'
@@ -32,11 +38,14 @@ Install or update Linux TV Remote for the current desktop user.
 Safe to re-run: preserves backend/config/apps.json and existing virtual environments.
 
 Options:
-  --skip-apt       Skip system package installation and avahi-daemon setup
-  --skip-build     Skip frontend npm install and production build
-  --configure-ufw  Allow TCP port 8000 from private LAN (192.168.0.0/16) if ufw is active
-  --check          Run read-only autostart, environment, and endpoint diagnostics
-  -h, --help       Show this help message
+  --skip-apt         Skip system package installation and avahi-daemon setup
+  --skip-build       Skip frontend npm install and production build
+  --configure-ufw    Allow TCP port 8000 from private LAN (192.168.0.0/16) if ufw is active
+  --tv-mode          Disable XFCE idle blanking and screen locker (light-locker/xfce4-screensaver)
+                     for dedicated TV notebooks (keeps DPMS enabled; backs up prior values)
+  --restore-tv-mode  Restore XFCE power/locker settings saved by --tv-mode and exit
+  --check            Run read-only autostart, environment, and endpoint diagnostics
+  -h, --help         Show this help message
 EOF
 }
 
@@ -64,6 +73,12 @@ parse_args() {
       --configure-ufw)
         CONFIGURE_UFW=1
         ;;
+      --tv-mode)
+        ENABLE_TV_MODE=1
+        ;;
+      --restore-tv-mode)
+        RESTORE_TV_MODE=1
+        ;;
       --check)
         CHECK_ONLY=1
         ;;
@@ -79,6 +94,289 @@ parse_args() {
     esac
     shift
   done
+
+  if [[ "${ENABLE_TV_MODE}" -eq 1 && "${RESTORE_TV_MODE}" -eq 1 ]]; then
+    log_error "Cannot combine --tv-mode and --restore-tv-mode."
+    exit 1
+  fi
+}
+
+ensure_session_bus() {
+  local default_bus="/run/user/$(id -u)/bus"
+  if [[ -z "${DBUS_SESSION_BUS_ADDRESS:-}" && -S "${default_bus}" ]]; then
+    export DBUS_SESSION_BUS_ADDRESS="unix:path=${default_bus}"
+  fi
+}
+
+write_hidden_autostart_override() {
+  local system_file="$1"
+  local user_file="$2"
+  local entry_name="$3"
+
+  [[ -f "${system_file}" ]] || return 0
+  mkdir -p "${AUTOSTART_DIR}"
+  local tmp_file
+  tmp_file="$(mktemp "${AUTOSTART_DIR}/$(basename -- "${user_file}").tmp.XXXXXX")"
+  printf '%s\n[Desktop Entry]\nType=Application\nName=%s\nHidden=true\n' \
+    "${TV_MODE_MARKER}" "${entry_name}" > "${tmp_file}"
+  chmod 0644 "${tmp_file}"
+  mv -f "${tmp_file}" "${user_file}"
+}
+
+remove_managed_autostart_override() {
+  local user_file="$1"
+  if [[ -f "${user_file}" ]] && grep -Fqx "${TV_MODE_MARKER}" "${user_file}"; then
+    rm -f "${user_file}"
+    log_info "Removed managed autostart override: ${user_file}"
+  fi
+}
+
+configure_tv_mode() {
+  ensure_session_bus
+
+  local has_xfconf=0
+  local has_light_locker_schema=0
+  if command -v xfconf-query >/dev/null 2>&1; then
+    has_xfconf=1
+  fi
+  if command -v gsettings >/dev/null 2>&1 && gsettings list-schemas 2>/dev/null | grep -qx 'apps.light-locker'; then
+    has_light_locker_schema=1
+  fi
+
+  if [[ "${has_xfconf}" -eq 0 && "${has_light_locker_schema}" -eq 0 && ! -f /etc/xdg/autostart/light-locker.desktop ]]; then
+    log_warn "--tv-mode currently automates XFCE / light-locker only; configure idle blanking and screen lock manually in your desktop settings."
+    return 0
+  fi
+
+  if ! command -v python3 >/dev/null 2>&1; then
+    log_warn "python3 is required to apply --tv-mode settings."
+    return 0
+  fi
+
+  log_info "Applying dedicated TV power/locker settings (XFCE user session, no sudo)..."
+  mkdir -p "${CONFIG_BASE}"
+
+  python3 - "${TV_MODE_BACKUP}" <<'PY'
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+
+backup_path = pathlib.Path(sys.argv[1])
+
+XFCONF_TARGETS = [
+    # Keep DPMS enabled so 'Reposo TV' (xset dpms force off) continues working
+    ("xfce4-power-manager", "/xfce4-power-manager/dpms-enabled", "bool", "true"),
+    ("xfce4-power-manager", "/xfce4-power-manager/blank-on-ac", "int", "0"),
+    ("xfce4-power-manager", "/xfce4-power-manager/dpms-on-ac-sleep", "uint", "0"),
+    ("xfce4-power-manager", "/xfce4-power-manager/dpms-on-ac-off", "uint", "0"),
+    ("xfce4-power-manager", "/xfce4-power-manager/inactivity-on-ac", "uint", "0"),
+    ("xfce4-power-manager", "/xfce4-power-manager/blank-on-battery", "int", "0"),
+    ("xfce4-power-manager", "/xfce4-power-manager/dpms-on-battery-sleep", "uint", "0"),
+    ("xfce4-power-manager", "/xfce4-power-manager/dpms-on-battery-off", "uint", "0"),
+    ("xfce4-power-manager", "/xfce4-power-manager/lock-screen-suspend-hibernate", "bool", "false"),
+    ("xfce4-screensaver", "/saver/enabled", "bool", "false"),
+    ("xfce4-screensaver", "/lock/enabled", "bool", "false"),
+    ("xfce4-screensaver", "/lock/saver-activation/enabled", "bool", "false"),
+    ("xfce4-screensaver", "/lock/sleep-activation", "bool", "false"),
+    ("xfce4-session", "/shutdown/LockScreen", "bool", "false"),
+]
+
+LIGHT_LOCKER_TARGETS = [
+    ("lock-after-screensaver", "0"),
+    ("late-locking", "false"),
+    ("lock-on-suspend", "false"),
+    ("lock-on-lid", "false"),
+]
+
+
+def run(args):
+    return subprocess.run(args, shell=False, capture_output=True, text=True, check=False)
+
+
+has_xfconf = shutil.which("xfconf-query") is not None
+has_gsettings = shutil.which("gsettings") is not None
+locker_keys = set()
+if has_gsettings:
+    schemas = run(["gsettings", "list-schemas"])
+    if schemas.returncode == 0 and "apps.light-locker" in schemas.stdout.splitlines():
+        keys_res = run(["gsettings", "list-keys", "apps.light-locker"])
+        if keys_res.returncode == 0:
+            locker_keys = set(keys_res.stdout.splitlines())
+
+if not backup_path.exists():
+    snapshot = {"xfconf": [], "light_locker": {}}
+    if has_xfconf:
+        for channel, prop, value_type, _ in XFCONF_TARGETS:
+            res = run(["xfconf-query", "-c", channel, "-p", prop])
+            if res.returncode == 0:
+                snapshot["xfconf"].append(
+                    {"channel": channel, "property": prop, "type": value_type, "exists": True, "value": res.stdout.strip()}
+                )
+            else:
+                snapshot["xfconf"].append(
+                    {"channel": channel, "property": prop, "type": value_type, "exists": False}
+                )
+    for key, _ in LIGHT_LOCKER_TARGETS:
+        if key in locker_keys:
+            res = run(["gsettings", "get", "apps.light-locker", key])
+            if res.returncode == 0:
+                snapshot["light_locker"][key] = res.stdout.strip()
+
+    fd, tmp_name = tempfile.mkstemp(dir=backup_path.parent, prefix=".tv-remote-power-backup.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(snapshot, handle, indent=2)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp_name, 0o600)
+        os.replace(tmp_name, backup_path)
+    except OSError:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+        raise
+
+failures = 0
+if has_xfconf:
+    for channel, prop, value_type, value in XFCONF_TARGETS:
+        res = run(["xfconf-query", "-c", channel, "-p", prop, "-n", "-t", value_type, "-s", value])
+        if res.returncode != 0:
+            failures += 1
+
+for key, value in LIGHT_LOCKER_TARGETS:
+    if key in locker_keys:
+        res = run(["gsettings", "set", "apps.light-locker", key, value])
+        if res.returncode != 0:
+            failures += 1
+
+if failures:
+    print(f"[WARN] {failures} desktop preference write(s) failed; run from an active desktop session or export DISPLAY/DBUS_SESSION_BUS_ADDRESS.", file=sys.stderr)
+PY
+
+  write_hidden_autostart_override "/etc/xdg/autostart/light-locker.desktop" "${LIGHT_LOCKER_AUTOSTART}" "Screen Locker"
+  write_hidden_autostart_override "/etc/xdg/autostart/xfce4-screensaver.desktop" "${XFCE_SCREENSAVER_AUTOSTART}" "Screensaver"
+
+  pkill -x light-locker 2>/dev/null || true
+  pkill -x xfce4-screensaver 2>/dev/null || true
+
+  if [[ -n "${DISPLAY:-}" ]] && command -v xset >/dev/null 2>&1; then
+    xset s off 2>/dev/null || log_warn "Could not run 'xset s off' on DISPLAY=${DISPLAY}."
+    xset dpms 0 0 0 2>/dev/null || log_warn "Could not run 'xset dpms 0 0 0' on DISPLAY=${DISPLAY}."
+  fi
+
+  log_info "Dedicated TV mode enabled (backup saved at ${TV_MODE_BACKUP})."
+  log_info "Idle blanking and automatic screen lock are disabled for this user (dedicated TV notebooks only)."
+  log_info "Revert anytime with: ./deploy/install.sh --restore-tv-mode"
+}
+
+restore_tv_mode() {
+  ensure_session_bus
+
+  if ! command -v python3 >/dev/null 2>&1; then
+    log_error "python3 is required to restore TV mode settings."
+    exit 1
+  fi
+
+  log_info "Restoring XFCE power management and screen locker settings..."
+  python3 - "${TV_MODE_BACKUP}" <<'PY'
+import json
+import pathlib
+import shutil
+import subprocess
+import sys
+
+backup_path = pathlib.Path(sys.argv[1])
+
+DEFAULT_XFCONF = [
+    ("xfce4-power-manager", "/xfce4-power-manager/dpms-enabled", "bool", "true"),
+    ("xfce4-power-manager", "/xfce4-power-manager/blank-on-ac", "int", "10"),
+    ("xfce4-power-manager", "/xfce4-power-manager/dpms-on-ac-sleep", "uint", "10"),
+    ("xfce4-power-manager", "/xfce4-power-manager/dpms-on-ac-off", "uint", "15"),
+    ("xfce4-power-manager", "/xfce4-power-manager/blank-on-battery", "int", "5"),
+    ("xfce4-power-manager", "/xfce4-power-manager/dpms-on-battery-sleep", "uint", "5"),
+    ("xfce4-power-manager", "/xfce4-power-manager/dpms-on-battery-off", "uint", "10"),
+    ("xfce4-power-manager", "/xfce4-power-manager/lock-screen-suspend-hibernate", "bool", "true"),
+    ("xfce4-screensaver", "/saver/enabled", "bool", "true"),
+    ("xfce4-screensaver", "/lock/enabled", "bool", "true"),
+    ("xfce4-screensaver", "/lock/saver-activation/enabled", "bool", "true"),
+    ("xfce4-screensaver", "/lock/sleep-activation", "bool", "true"),
+    ("xfce4-session", "/shutdown/LockScreen", "bool", "true"),
+]
+
+DEFAULT_LIGHT_LOCKER = {
+    "lock-after-screensaver": "5",
+    "lock-on-suspend": "true",
+}
+
+
+def run(args):
+    return subprocess.run(args, shell=False, capture_output=True, text=True, check=False)
+
+
+has_xfconf = shutil.which("xfconf-query") is not None
+has_gsettings = shutil.which("gsettings") is not None
+locker_keys = set()
+if has_gsettings:
+    schemas = run(["gsettings", "list-schemas"])
+    if schemas.returncode == 0 and "apps.light-locker" in schemas.stdout.splitlines():
+        keys_res = run(["gsettings", "list-keys", "apps.light-locker"])
+        if keys_res.returncode == 0:
+            locker_keys = set(keys_res.stdout.splitlines())
+
+snapshot = None
+if backup_path.is_file():
+    try:
+        snapshot = json.loads(backup_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        print(f"[WARN] Backup file {backup_path} is unreadable; applying XFCE defaults.", file=sys.stderr)
+
+failures = 0
+if isinstance(snapshot, dict):
+    if has_xfconf:
+        for item in snapshot.get("xfconf", []):
+            if item.get("exists"):
+                res = run([
+                    "xfconf-query", "-c", item["channel"], "-p", item["property"],
+                    "-n", "-t", item["type"], "-s", str(item["value"]),
+                ])
+                if res.returncode != 0:
+                    failures += 1
+            else:
+                run(["xfconf-query", "-c", item["channel"], "-p", item["property"], "-r"])
+    for key, value in snapshot.get("light_locker", {}).items():
+        if key in locker_keys:
+            res = run(["gsettings", "set", "apps.light-locker", key, str(value)])
+            if res.returncode != 0:
+                failures += 1
+    if failures == 0:
+        backup_path.unlink(missing_ok=True)
+        print(f"[INFO] Restored prior settings from {backup_path}.")
+    else:
+        print(f"[WARN] {failures} preference restore(s) failed; kept {backup_path} so you can retry.", file=sys.stderr)
+else:
+    print("[INFO] No saved backup found; applying standard XFCE defaults (10/15 min AC, lock enabled).")
+    if has_xfconf:
+        for channel, prop, value_type, value in DEFAULT_XFCONF:
+            res = run(["xfconf-query", "-c", channel, "-p", prop, "-n", "-t", value_type, "-s", value])
+            if res.returncode != 0:
+                failures += 1
+    for key, value in DEFAULT_LIGHT_LOCKER.items():
+        if key in locker_keys:
+            res = run(["gsettings", "set", "apps.light-locker", key, value])
+            if res.returncode != 0:
+                failures += 1
+    if failures:
+        print(f"[WARN] {failures} default preference write(s) failed.", file=sys.stderr)
+PY
+
+  remove_managed_autostart_override "${LIGHT_LOCKER_AUTOSTART}"
+  remove_managed_autostart_override "${XFCE_SCREENSAVER_AUTOSTART}"
+
+  log_info "Power and screen locker settings restored. Log out and back in (or reboot) to restart the locker daemon."
 }
 
 detect_session_type() {
@@ -492,6 +790,28 @@ PY
     printf 'Performance:      %s\n' "${perf_line}"
   fi
 
+  local active_lockers=()
+  if pgrep -x light-locker >/dev/null 2>&1; then
+    active_lockers+=("light-locker")
+  fi
+  if pgrep -x xfce4-screensaver >/dev/null 2>&1; then
+    ensure_session_bus
+    local xfce_lock_state=""
+    if command -v xfconf-query >/dev/null 2>&1; then
+      xfce_lock_state="$(xfconf-query -c xfce4-screensaver -p /lock/enabled 2>/dev/null || true)"
+    fi
+    if [[ "${xfce_lock_state}" != "false" ]]; then
+      active_lockers+=("xfce4-screensaver")
+    fi
+  fi
+  if [[ ${#active_lockers[@]} -gt 0 ]]; then
+    printf 'Screen locker:    %s\n' "${active_lockers[*]}"
+    printf '  [WARN] Active screen locker may ask for a password after '\''Reposo TV'\''.\n'
+    printf '  [WARN] For a dedicated TV notebook, run: ./deploy/install.sh --skip-apt --skip-build --tv-mode\n'
+  else
+    printf 'Screen locker:    none locking (%s)\n' "$(test -f "${TV_MODE_BACKUP}" && echo 'tv-mode backup present' || echo 'OK')"
+  fi
+
   printf '\nSystem binaries:\n'
   local bin
   for bin in google-chrome chromium chromium-browser brave-browser playerctl pactl pgrep pkill xdotool xset ydotool kscreen-doctor; do
@@ -624,6 +944,11 @@ main() {
     exit 0
   fi
 
+  if [[ "${RESTORE_TV_MODE}" -eq 1 ]]; then
+    restore_tv_mode
+    exit 0
+  fi
+
   local session
   session="$(detect_session_type)"
   log_info "Installing Linux TV Remote from ${REPO_DIR} (session: ${session})"
@@ -648,6 +973,10 @@ main() {
 
   if [[ "${CONFIGURE_UFW}" -eq 1 ]]; then
     configure_ufw_lan
+  fi
+
+  if [[ "${ENABLE_TV_MODE}" -eq 1 ]]; then
+    configure_tv_mode
   fi
 
   install_user_service

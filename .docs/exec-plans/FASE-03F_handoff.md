@@ -12,8 +12,8 @@
 | **Proyecto** | `linux-tv-remote` |
 | **Fase / Issue** | `Fase 3F — Calibración modular por RAM y ventanas persistentes LRU en X11` |
 | **Rama** | `main` |
-| **Último commit** | `ba04010 — refactor: move screen power controls to menu drawer and optimize layout compactness` *(cambios de Fase 3F sin commitear en working tree)* |
-| **Fecha de cierre** | `2026-12-09 21:01` |
+| **Último commit** | `829c3a3 — feat: implement dynamic RAM profiling and LRU multi-window X11 app persistence` *(etiqueta de sensibilidad en `TouchpadPanel.jsx` y `--tv-mode` / `--restore-tv-mode` en `deploy/install.sh` pendientes de commit)* |
+| **Fecha de cierre** | `2026-12-09 21:38` |
 | **Autor / Agente** | `Antigravity` |
 | **Estado global** | `🟢 Completada` *(implementación y verificación local; pendiente prueba en vivo en notebook X11)* |
 | **Avance estimado** | `100 %` |
@@ -34,7 +34,7 @@ Referencia: Solicitud incremental del usuario sobre optimización del cambio de 
 | CA-4 | `GET /api/apps` devuelve `open_app_ids`; `GET/POST /api/system/performance` heredan `Depends(require_pin)`, validan con Pydantic (`extra="forbid"`), escriben `apps.json` atómicamente y desalojan excedentes | ✅ | `backend/app/routers/apps.py`, `backend/app/routers/system.py`, `backend/tests/test_system.py`, `backend/tests/test_auth.py` |
 | CA-5 | Selector `Rendimiento` en `MenuDrawer.jsx` (con RAM detectada y nota honesta cuando no aplica persistencia X11) y micro-etiqueta `Lista` en `AppGrid.jsx` | ✅ | `frontend/src/api/client.js`, `frontend/src/components/MenuDrawer.jsx`, `frontend/src/components/AppGrid.jsx`, `frontend/src/App.jsx`, `npm run build` |
 | CA-6 | Diagnóstico `--check` en `deploy/install.sh` muestra RAM y preset calibrado; documentación actualizada | ✅ | `deploy/install.sh`, `.docs/architecture.md`, `README.md`, `bash -n deploy/install.sh` |
-| CA-7 | Validación manual en vivo sobre Linux Mint XFCE (`primof@televisor`) | ⏳ | Pendiente de `git push` + `git pull` y despliegue en la notebook |
+| CA-7 | Validación manual en vivo sobre Linux Mint XFCE (`primof@televisor`) | 🟡 | Desplegado en `primof@televisor`: `RAM=3837 MiB mode=auto preset=balanced max_open_apps=2`, `active (MainPID=2016)`, `proc DISPLAY: :0.0`, `GET /api/system/performance` protegido (`PIN required`) y 2 ventanas activas reales (`www.youtube.com` y `open.spotify.com__search_Gota%20de%20miel`). Falta confirmar pausa de audio, consumo bajo video 1080p y la nueva etiqueta táctil. |
 
 **Fuera de alcance / diferido:** Persistencia multi-ventana nativa en Wayland (se mantiene `pkill -f` porque `xdotool search --classname` / `windowactivate` no aplica de forma general a clientes Wayland nativos). Sin nuevas dependencias ni bases de datos.
 
@@ -54,7 +54,8 @@ Referencia: Solicitud incremental del usuario sobre optimización del cambio de 
 | Frontend UI | `frontend/src/components/AppGrid.jsx` | Modificado | Muestra micro-etiqueta `Lista` en plataformas abiertas en segundo plano (`openAppIds`) que no están activas ni lanzándose. |
 | Frontend UI | `frontend/src/components/MenuDrawer.jsx` | Modificado | Nueva sección `Rendimiento` (`Auto` / `Eco` / `Medio` / `Rápido`) con resumen de RAM/límite, manejo de `401`, aviso contextual de X11 y guarda `wasOpenRef` para evitar recargas repetidas mientras el panel permanece abierto. |
 | Frontend UI | `frontend/src/App.jsx` | Modificado | Estado `openAppIds`, sincronización no bloqueante tras abrir/buscar app, limpieza en `standby`/`suspend`/`poweroff`/navegador completo/bloqueo y `handleCloseMenu` memoizado. |
-| Deploy | `deploy/install.sh` | Modificado | `run_diagnostics()` (`--check`) imprime `Performance: RAM=... mode=... preset=... max_open_apps=...` importando `memory_profile.py` en solo lectura. |
+| Frontend UI | `frontend/src/components/TouchpadPanel.jsx` | Modificado | Etiqueta visible `Sensibilidad del táctil` sobre el selector `1× / 1.6× / 2.6×` (enlazada con `aria-labelledby` y `aria-pressed`). |
+| Deploy | `deploy/install.sh` | Modificado | `run_diagnostics()` (`--check`) imprime `Performance:` (RAM/preset vía `memory_profile.py`) y advierte si detecta `light-locker` o `xfce4-screensaver` activo. Nuevos flags opt-in `--tv-mode` (desactiva apagado automático XFCE y bloqueo `light-locker`/`xfce4-screensaver` a nivel usuario guardando respaldo `0600` en `~/.config/tv-remote-power-backup.json` y manteniendo DPMS activo) y `--restore-tv-mode` (revierte el respaldo o defaults de XFCE y elimina solo overrides autostart marcados). |
 | Tests | `backend/tests/test_memory_profile.py` | Nuevo | Cobertura unitaria de `/proc/meminfo`, archivos faltantes/malformados, umbrales y overrides. |
 | Tests | `backend/tests/test_apps.py` | Modificado | Cobertura mockeada de enfoque X11 por PID/hostname (ignorando PIDs ajenos), desalojo LRU, `?force=true` y búsqueda por ventana individual, reinicio limpio tras navegador completo y fallback `pkill -f` en `eco`/Wayland. |
 | Tests | `backend/tests/test_system.py` | Modificado | Cobertura de `GET/POST /api/system/performance`, guardado atómico sin `.tmp` residuales, validación `422` y desalojo al bajar de `performance` a `eco`. |
@@ -89,9 +90,9 @@ Referencia: Solicitud incremental del usuario sobre optimización del cambio de 
 | Verificación | Comando / Método | Resultado |
 |---|---|---|
 | Tests backend (`pytest`) | `cd backend && .venv/bin/pytest -q` | ✅ `189 passed, 1 warning in 2.40s` *(warning conocido de deprecación `httpx` en Starlette 1.10.0)* |
-| Build frontend | `cd frontend && npm run build` | ✅ Compilado en `413ms` (`9` entries, `353.20 KiB` precache PWA) |
-| Sintaxis y check deploy | `bash -n deploy/install.sh && ./deploy/install.sh --check \| grep '^Performance:'` | ✅ Exit `0` (`Performance: RAM=15910 MiB mode=auto preset=performance max_open_apps=4`) |
-| Prueba manual en Linux | Notebook destino `primof@televisor` (Linux Mint XFCE X11) | ⏳ No ejecutada desde esta sesión |
+| Build frontend | `cd frontend && npm run build` | ✅ Compilado en `367ms` (`9` entries, `353.20 KiB` precache PWA) |
+| Sintaxis y check deploy | `bash -n deploy/install.sh`, `--help`, exclusión mutua `--tv-mode`/`--restore-tv-mode`, `ast.parse` de bloques Python embebidos y `--check` | ✅ Exit `0` (desktop `15910 MiB` → `performance`/4, `Screen locker: none locking (OK)`; notebook `primof@televisor` `3837 MiB` → `balanced`/2 en `829c3a3`) |
+| Prueba manual en Linux | Notebook destino `primof@televisor` (Linux Mint XFCE X11) | 🟡 Desplegado y verificado `WM_CLASS` real de 2 ventanas (`www.youtube.com` + `open.spotify.com__search_Gota%20de%20miel`) y bloqueo `401` sin PIN en `/api/system/performance` |
 | Prueba desde celular (LAN) | Cambio real entre plataformas Chrome `--app`, badge `Lista` y selector `Rendimiento` | ⏳ No ejecutada desde esta sesión |
 
 **Sin verificar:**
@@ -117,7 +118,8 @@ Referencia: Solicitud incremental del usuario sobre optimización del cambio de 
 |---|---|---|---|
 | 1 | Commitear y pushear cambios desde la PC principal, actualizar `primof@televisor` por SSH y ejecutar `./deploy/install.sh --check` | Ninguno | `systemd-deployment` (solo si aparece ajuste) |
 | 2 | Probar en la TV el cambio instantáneo entre plataformas, `?force=true`, búsqueda rápida, bajada de preset a `Eco` y `Reposo TV` | `backend/app/services/linux_ctrl.py` (solo si Xfwm4/`WM_CLASS` requiere ajuste) | `linux-system-control` |
-| 3 | Antes de entregar al cliente, remover `openssh-server` y validar auto-login + arranque tras reinicio | Ninguno | `lan-security` |
+| 3 | Antes de entregar al cliente, remover `openssh-server` y validar auto-login + arranque tras reinicio + `Reposo TV` tras `--tv-mode` | Ninguno | `lan-security` |
+| 4 | *(Opcional, en rama dedicada `feat/power-saving-toggle`)* Evaluar toggle de ahorro de energía/bloqueo XFCE desde `MenuDrawer.jsx` con modal de confirmación para notebooks de uso mixto (TV + portátil) | `backend/app/services/linux_ctrl.py`, `backend/app/routers/system.py`, `frontend/src/components/MenuDrawer.jsx` | `linux-system-control`, `lan-security`, `tailwind-mobile-ui` |
 
 **Prerrequisitos del entorno:** En `primof@televisor`, `xdotool` y `playerctl` ya están instalados bajo sesión X11 (`DISPLAY=:0.0`).
 
@@ -127,7 +129,9 @@ Referencia: Solicitud incremental del usuario sobre optimización del cambio de 
 
 | Fecha | Autor | Resumen | Commit |
 |---|---|---|---|
-| 2026-12-09 | Antigravity | Implementada Fase 3F: calibración modular por RAM (`memory_profile.py`), ventanas persistentes LRU en X11, endpoints `/api/system/performance`, UI en `MenuDrawer`/`AppGrid`, `--check` y 21 tests nuevos (`189 passed`). | `pendiente` (base `ba04010`) |
+| 2026-12-09 | Antigravity | Implementada Fase 3F: calibración modular por RAM (`memory_profile.py`), ventanas persistentes LRU en X11, endpoints `/api/system/performance`, UI en `MenuDrawer`/`AppGrid`, `--check` y 21 tests nuevos (`189 passed`). | `829c3a3` |
+| 2026-12-09 | Antigravity | Agregada etiqueta `Sensibilidad del táctil` sobre `1× / 1.6× / 2.6×` en `TouchpadPanel.jsx` (`npm run build` en `367ms`) y registrados datos verificados del despliegue en `primof@televisor`. | `pendiente` |
+| 2026-12-09 | Antigravity | Implementada Opción A en `deploy/install.sh` (`--tv-mode`, `--restore-tv-mode` con respaldo `0600` y `[WARN]` de bloqueador en `--check`) y documentada en `README.md`; Opción B diferida a rama futura `feat/power-saving-toggle`. | `pendiente` |
 
 ---
 

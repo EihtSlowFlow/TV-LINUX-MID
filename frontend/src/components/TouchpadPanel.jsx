@@ -518,8 +518,8 @@ export function TouchpadPanel({
       )}
 
       <section aria-label="Panel táctil" className="flex flex-1 flex-col gap-2">
-        <div className="flex items-center justify-between px-1">
-          <div className="flex items-center gap-2 text-xs text-slate-400">
+        <div className="flex items-end justify-between px-1">
+          <div className="flex items-center gap-2 pb-1 text-xs text-slate-400">
             <span className={`h-2 w-2 rounded-full ${wsBadge.dot}`} aria-hidden="true" />
             <span>{wsBadge.label}</span>
             {inputStatus?.session && inputStatus.session !== 'unknown' && (
@@ -529,25 +529,34 @@ export function TouchpadPanel({
             )}
           </div>
 
-          <div
-            role="group"
-            aria-label="Sensibilidad del cursor"
-            className="inline-flex rounded-lg border border-slate-800 bg-slate-900 p-0.5"
-          >
-            {SENSITIVITY_OPTIONS.map((option) => (
-              <button
-                key={option.id}
-                type="button"
-                onClick={() => setSensitivityId(option.id)}
-                className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
-                  sensitivityId === option.id
-                    ? 'bg-slate-700 text-white'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {option.label}
-              </button>
-            ))}
+          <div className="flex flex-col items-end gap-0.5">
+            <span
+              id="touchpad-sensitivity-label"
+              className="px-0.5 text-[10px] font-medium text-slate-400"
+            >
+              Sensibilidad del táctil
+            </span>
+            <div
+              role="group"
+              aria-labelledby="touchpad-sensitivity-label"
+              className="inline-flex rounded-lg border border-slate-800 bg-slate-900 p-0.5"
+            >
+              {SENSITIVITY_OPTIONS.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={sensitivityId === option.id}
+                  onClick={() => setSensitivityId(option.id)}
+                  className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
+                    sensitivityId === option.id
+                      ? 'bg-slate-700 text-white'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
